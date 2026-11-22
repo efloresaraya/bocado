@@ -1,0 +1,652 @@
+import { $, $$, esc, ymd, addDays, parseYmd, fmtDate, nowMin, hmToMin, num, norm, r0, sum, download } from './util.js';
+import { state, save, activeProfile, addProfile, getDay, replaceState } from './store.js';
+import { FOODS, CATEGORIES, guessCategory } from './foods.js';
+import { PROMPT, EXAMPLE, parsePlanText, normalizeImport, planFoods, planDayFor } from './plan.js';
+import { dayView, markEaten, unmark, skipItem, logEntry, deleteEntry, setMod, swapCandidates, propose, applyProposal, spreadExcess, rejectPref, targetFor, TOLERANCE } from './engine.js';
+import { enableNotifications, scheduleToday, buildICS, setToast } from './notify.js';
+
+const ui = { tab: 'hoy', date: ymd(), month: ymd().slice(0, 7), locks: new Set(), pendingImport: null };
+const P = () => activeProfile();
+const catLabel = (c) => CATEGORIES[c] || 'Otro';
+
+// ---------------- helpers de UI ----------------
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove('show'), 4000);
+}
+setToast(toast);
+
+function openSheet(html) {
+  $('#sheet-body').innerHTML = html;
+  $('#sheet').classList.add('open');
+  $('#sheet').setAttribute('aria-hidden', 'false');
+  $('#sheet-body').scrollTop = 0;
+}
+function closeSheet() {
+  $('#sheet').classList.remove('open');
+  $('#sheet').setAttribute('aria-hidden', 'true');
+}
+
+function bar(value, target) {
+  const pct = target > 0 ? Math.min(100, (value / target) * 100) : 0;
+  const cls = value > target + TOLERANCE ? 'over' : value >= target * 0.9 ? 'near' : '';
+  return `<div class="bar ${cls}"><span style="width:${pct}%"></span></div>`;
+}
+
+// ---------------- render ----------------
+function render() {
+  const p = P();
+  $('#who').textContent = p.name;
+  $$('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === ui.tab));
+  const views = { hoy: viewHoy, calendario: viewCalendar, diario: viewDiary, plan: viewPlan, perfil: viewProfile };
+  $('#main').innerHTML = (views[ui.tab] || viewHoy)();
+  history.replaceState(null, '', '#' + ui.tab);
+}
+
+function viewHoy() {
+  const p = P();
+  const d = ui.date;
+  const today = ymd();
+  const v = dayView(p, d);
+  const day = v.day;
+  const left = v.target - v.consumed;
+  let h = `
+  <div class="datebar">
+    <button class="icon" data-act="day-prev" aria-label="Día anterior">‹</button>
+    <div class="date-title">${d === today ? 'Hoy' : esc(fmtDate(d, { weekday: 'long' }))}<small>${esc(fmtDate(d, { day: 'numeric', month: 'long' }))}${v.planDay ? ` · ${esc(v.planDay.label)}` : ''}</small></div>
+    <button class="icon" data-act="day-next" aria-label="Día siguiente">›</button>
+  </div>
+  ${d !== today ? '<button class="link center" data-act="day-today">Volver a hoy</button>' : ''}
+  <section class="card summary">
+    <div class="sum-row">
+      <div><b>${v.consumed}</b><span>comido</span></div>
+      <div><b class="${left < 0 ? 'neg' : ''}">${left}</b><span>${left < 0 ? 'de más' : 'restan'}</span></div>
+      <div><b>${v.target}</b><span>meta${day.adjust ? ` (${day.adjust > 0 ? '+' : ''}${day.adjust})` : ''}</span></div>
+    </div>
+    ${bar(v.consumed, v.target)}
+    <p class="muted small">${v.planDay ? `Si sigues el plan terminas en <b>${v.projected}</b> kcal` : 'Sin plan para este día'}${v.protein ? ` · ${v.protein} g proteína` : ''}</p>
+  </section>`;
+
+  if (v.over > TOLERANCE) {
+    h += `<section class="card alert">
+      <p><b>Te pasarías por ${v.over} kcal.</b> Calculé el ajuste con menos cambios para lo que queda del día.</p>
+      <button class="btn primary" data-act="adjust">Ver ajuste sugerido</button>
+    </section>`;
+  } else if (day.adjust < 0 && d >= today) {
+    h += `<p class="note">Meta reducida ${-day.adjust} kcal para compensar un día anterior.</p>`;
+  }
+
+  // Preguntas "¿qué comiste?"
+  const nm = nowMin();
+  const delay = Number(state.settings.askDelay) || 30;
+  const asks = v.meals.filter((m) => m.items.some((i) => i.status === 'pending') && !m.extras.length &&
+    !m.items.some((i) => i.status === 'eaten') && (d < today || (d === today && nm >= hmToMin(m.time) + delay)));
+  for (const m of asks.slice(0, 2)) {
+    h += `<section class="card ask">
+      <p><b>¿Qué comiste en ${esc(m.name)}?</b> <span class="muted">(${esc(m.time)})</span></p>
+      <div class="row wrap">
+        <button class="btn primary" data-act="ci-plan" data-meal="${m.key}">Lo del plan</button>
+        <button class="btn" data-act="ci-other" data-meal="${m.key}">Otra cosa</button>
+        <button class="btn ghost" data-act="ci-none" data-meal="${m.key}">No comí</button>
+      </div>
+    </section>`;
+  }
+
+  for (const m of v.meals) {
+    const mk = r0(sum(m.items.filter((i) => i.status !== 'removed' && i.status !== 'skipped'), (i) => (i.entry ? i.entry.kcal : i.kcal)) + sum(m.extras, (e) => e.kcal));
+    h += `<section class="card meal">
+      <header><div><b>${esc(m.name)}</b> <span class="muted">${esc(m.time)}</span></div><span class="kcal">${mk} kcal</span></header>
+      ${m.items.map((i) => itemRow(i, m.key)).join('')}
+      ${m.extras.map(entryRow).join('')}
+      <button class="link" data-act="log" data-meal="${m.key}">+ Comí otra cosa</button>
+    </section>`;
+  }
+  if (v.extras.length) {
+    h += `<section class="card meal"><header><b>Fuera del plan</b></header>${v.extras.map(entryRow).join('')}</section>`;
+  }
+  if (!p.plan) {
+    h += `<section class="card empty"><p><b>Aún no tienes plan.</b></p><p class="muted">Pide a Claude o ChatGPT tu plan y cárgalo aquí. Mientras, puedes registrar lo que comes.</p>
+      <button class="btn primary" data-act="go" data-tab="plan">Cargar plan</button></section>`;
+  }
+  h += `<button class="fab" data-act="log" aria-label="Registrar comida">+</button>`;
+  return h;
+}
+
+function itemRow(i, mealKey) {
+  const badge = i.mod ? (i.mod.type === 'swap' ? '<span class="tag swap">cambio</span>' : i.mod.type === 'remove' ? '<span class="tag rm">quitado</span>' : `<span class="tag red">${i.mod.factor === 0.5 ? '½' : '¾'} porción</span>`) : '';
+  const kc = i.entry ? i.entry.kcal : i.kcal;
+  const icon = { eaten: '✓', skipped: '–', removed: '×', pending: '' }[i.status];
+  return `<div class="item st-${i.status}">
+    <button class="tick" data-act="toggle" data-id="${i.id}" data-meal="${mealKey}" aria-label="Marcar como comido">${icon}</button>
+    <div class="it-main" data-act="item" data-id="${i.id}" data-meal="${mealKey}">
+      <div class="it-name">${esc(i.food)} ${badge}</div>
+      <div class="it-sub">${esc(i.entry?.qty || i.qty)}${i.optional ? ' · opcional' : ''}${i.mod && i.mod.type === 'swap' ? ` · en vez de ${esc(i.base.food)}` : ''}</div>
+    </div>
+    <div class="it-kcal">${r0(kc)}</div>
+  </div>`;
+}
+
+function entryRow(e) {
+  return `<div class="item st-eaten extra">
+    <span class="tick">✓</span>
+    <div class="it-main"><div class="it-name">${esc(e.food)}</div><div class="it-sub">${esc(e.qty || '')}${e.qty ? ' · ' : ''}${esc(catLabel(e.category))}</div></div>
+    <div class="it-kcal">${r0(e.kcal)}</div>
+    <button class="icon sm" data-act="del-entry" data-id="${e.id}" aria-label="Borrar">✕</button>
+  </div>`;
+}
+
+function viewCalendar() {
+  const p = P();
+  const [y, m] = ui.month.split('-').map(Number);
+  const first = new Date(y, m - 1, 1);
+  const startPad = (first.getDay() + 6) % 7; // lunes primero
+  const daysIn = new Date(y, m, 0).getDate();
+  const today = ymd();
+  let cells = '';
+  for (let i = 0; i < startPad; i++) cells += '<div></div>';
+  for (let dd = 1; dd <= daysIn; dd++) {
+    const d = `${ui.month}-${String(dd).padStart(2, '0')}`;
+    const day = getDay(p.id, d);
+    const total = r0(sum(day.entries, (e) => e.kcal));
+    const tgt = targetFor(p, d);
+    const hasPlan = !!planDayFor(p, d);
+    let cls = hasPlan ? 'plan' : '';
+    if (day.entries.length) cls = total > tgt + TOLERANCE ? 'over' : total >= tgt * 0.8 ? 'ok' : 'low';
+    cells += `<button class="cal-d ${cls} ${d === today ? 'today' : ''}" data-act="cal-day" data-date="${d}">
+      <span>${dd}</span>${day.entries.length ? `<small>${total}</small>` : hasPlan && d >= today ? '<i></i>' : ''}</button>`;
+  }
+  const title = first.toLocaleDateString('es-MX', { month: 'long', year: 'numeric' });
+  // Resumen semanal
+  const last7 = [...Array(7)].map((_, i) => addDays(today, -i)).filter((d) => getDay(p.id, d).entries.length);
+  const avg = last7.length ? r0(sum(last7, (d) => sum(getDay(p.id, d).entries, (e) => e.kcal)) / last7.length) : 0;
+  const overDays = last7.filter((d) => sum(getDay(p.id, d).entries, (e) => e.kcal) > targetFor(p, d) + TOLERANCE).length;
+  return `
+  <div class="datebar">
+    <button class="icon" data-act="mon-prev" aria-label="Mes anterior">‹</button>
+    <div class="date-title cap">${esc(title)}</div>
+    <button class="icon" data-act="mon-next" aria-label="Mes siguiente">›</button>
+  </div>
+  <section class="card">
+    <div class="cal-head">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((x) => `<span>${x}</span>`).join('')}</div>
+    <div class="cal">${cells}</div>
+    <div class="legend"><span class="dot ok"></span>en meta <span class="dot over"></span>excedido <span class="dot low"></span>bajo / incompleto <span class="dot plan"></span>con plan</div>
+  </section>
+  <section class="card">
+    <p><b>Últimos 7 días</b></p>
+    <p class="muted">${last7.length ? `Promedio ${avg} kcal en ${last7.length} días registrados · ${overDays} día(s) excedido(s).` : 'Aún no hay registros.'}</p>
+  </section>
+  <button class="btn block" data-act="ics">📅 Agregar recordatorios al calendario del teléfono</button>`;
+}
+
+function viewDiary() {
+  const p = P();
+  const L = state.logs[p.id] || {};
+  const dates = Object.keys(L).filter((d) => L[d].entries.length).sort().reverse().slice(0, 60);
+  if (!dates.length) return `<section class="card empty"><p><b>Tu diario está vacío.</b></p><p class="muted">Marca lo que comes en "Hoy" y aparecerá aquí.</p></section>`;
+  return `<h2 class="h">Diario de ${esc(p.name)}</h2>` + dates.map((d) => {
+    const day = L[d];
+    const total = r0(sum(day.entries, (e) => e.kcal));
+    const tgt = targetFor(p, d);
+    const entries = [...day.entries].sort((a, b) => a.at.localeCompare(b.at));
+    return `<details class="card day">
+      <summary><div><b class="cap">${esc(fmtDate(d, { weekday: 'short', day: 'numeric', month: 'short' }))}</b><span class="muted"> · ${total} / ${tgt} kcal</span></div>${bar(total, tgt)}</summary>
+      ${entries.map((e) => `<div class="item st-eaten extra"><span class="time">${new Date(e.at).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}</span>
+        <div class="it-main"><div class="it-name">${esc(e.food)}</div><div class="it-sub">${esc(e.qty || '')} ${e.source === 'extra' ? '· fuera del plan' : e.source === 'swap' ? '· cambio' : ''}</div></div>
+        <div class="it-kcal">${r0(e.kcal)}</div></div>`).join('')}
+      <button class="link" data-act="cal-day" data-date="${d}">Abrir este día</button>
+    </details>`;
+  }).join('');
+}
+
+function viewPlan() {
+  const p = P();
+  if (!p.plan) {
+    return `<h2 class="h">Plan de ${esc(p.name)}</h2>
+    <section class="card">
+      <ol class="steps">
+        <li>Copia el prompt de abajo.</li>
+        <li>Pégalo en <b>Claude</b> o <b>ChatGPT</b> junto con tu plan (o pídele que te haga uno).</li>
+        <li>Copia la respuesta y pégala aquí.</li>
+      </ol>
+      <button class="btn block" data-act="copy-prompt">📋 Copiar prompt</button>
+      <button class="btn primary block" data-act="import">Pegar / cargar plan</button>
+      <button class="link center" data-act="example">Probar con un plan de ejemplo</button>
+    </section>`;
+  }
+  const pl = p.plan;
+  const modeTxt = { cycle: `ciclo de ${pl.days.length} día(s)`, weekday: 'por día de la semana', date: 'por fechas' }[pl.mode];
+  return `<h2 class="h">Plan de ${esc(p.name)}</h2>
+  <section class="card">
+    <p><b>${esc(pl.name)}</b></p>
+    <p class="muted">${modeTxt} · ~${pl.avgKcal} kcal/día · meta ${p.target || pl.dailyTarget}</p>
+    <label class="field">Empieza el <input type="date" data-change="plan-start" value="${esc(p.planStart)}"></label>
+    ${pl.warnings?.length ? `<details class="warn"><summary>${pl.warnings.length} aviso(s) al importar</summary><ul>${pl.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
+    <div class="row wrap">
+      <button class="btn" data-act="import">Reemplazar</button>
+      <button class="btn" data-act="share-plan">Compartir</button>
+      <button class="btn ghost" data-act="del-plan">Quitar</button>
+    </div>
+  </section>
+  ${pl.days.map((d) => `<details class="card day"><summary><b>${esc(d.label)}</b><span class="muted"> · ${r0(sum(d.meals, (m) => sum(m.items, (i) => i.kcal)))} kcal</span></summary>
+    ${d.meals.map((m) => `<p class="meal-h">${esc(m.time)} · ${esc(m.name)}</p>${m.items.map((i) => `<div class="item plain"><div class="it-main"><div class="it-name">${esc(i.food)}</div><div class="it-sub">${esc(i.qty)} · ${esc(catLabel(i.category))}${i.swaps.length ? ` · ${i.swaps.length} alternativa(s)` : ''}</div></div><div class="it-kcal">${r0(i.kcal)}</div></div>`).join('')}`).join('')}
+  </details>`).join('')}`;
+}
+
+function viewProfile() {
+  const p = P();
+  const notifState = !('Notification' in window) ? 'No disponible en este navegador' : Notification.permission === 'granted' && state.settings.notify ? 'Activadas' : Notification.permission === 'denied' ? 'Bloqueadas (actívalas en ajustes del teléfono)' : 'Desactivadas';
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  return `<h2 class="h">Personas</h2>
+  ${state.profiles.map((x) => `<section class="card ${x.id === p.id ? 'sel' : ''}">
+    <div class="row between"><input class="name" data-change="pname" data-id="${x.id}" value="${esc(x.name)}" aria-label="Nombre">
+      ${x.id === p.id ? '<span class="tag">activa</span>' : `<button class="btn sm" data-act="use-profile" data-id="${x.id}">Usar</button>`}</div>
+    <div class="row">
+      <label class="field">Meta kcal <input type="number" inputmode="numeric" data-change="ptarget" data-id="${x.id}" value="${x.target || ''}"></label>
+      <label class="field">Mínimo diario <input type="number" inputmode="numeric" data-change="pfloor" data-id="${x.id}" value="${x.floor || ''}"></label>
+    </div>
+    ${state.profiles.length > 1 ? `<button class="link danger" data-act="del-profile" data-id="${x.id}">Eliminar persona</button>` : ''}
+  </section>`).join('')}
+  <button class="btn block" data-act="add-profile">+ Agregar persona</button>
+  <p class="muted small">Lo ideal: cada quien instala la app en su teléfono. Si comparten teléfono, agrega a ambos aquí; los recordatorios incluyen el nombre.</p>
+
+  <h2 class="h">Recordatorios</h2>
+  <section class="card">
+    <p>Notificaciones: <b>${notifState}</b></p>
+    ${isIOS && !standalone ? '<p class="note">En iPhone primero instala la app: botón Compartir → “Agregar a inicio”.</p>' : ''}
+    <button class="btn" data-act="notif">Activar notificaciones</button>
+    <label class="field">Preguntar qué comí
+      <select data-change="askDelay">${[15, 30, 45, 60, 90].map((n) => `<option value="${n}" ${Number(state.settings.askDelay) === n ? 'selected' : ''}>${n} min después</option>`).join('')}</select></label>
+    <p class="muted small">Las notificaciones de la app funcionan mientras está abierta o en segundo plano. Para avisos garantizados aunque el teléfono la cierre, agrega los recordatorios al calendario:</p>
+    <button class="btn block" data-act="ics">📅 Descargar recordatorios (.ics, 14 días)</button>
+  </section>
+
+  <h2 class="h">Respaldo</h2>
+  <section class="card">
+    <p class="muted small">Tus datos viven solo en este teléfono. Haz un respaldo de vez en cuando.</p>
+    <div class="row wrap"><button class="btn" data-act="backup">Exportar respaldo</button>
+    <label class="btn">Importar respaldo<input type="file" accept=".json,application/json" data-change="restore" hidden></label></div>
+  </section>
+  <p class="muted small center">Bocado · las calorías son estimaciones. Consulta a un profesional de la salud para metas personalizadas.</p>`;
+}
+
+// ---------------- sheets ----------------
+function findItem(id) {
+  const v = dayView(P(), ui.date);
+  for (const m of v.meals) for (const i of m.items) if (i.id === id) return { item: i, meal: m };
+  return {};
+}
+
+function eatItem(id, mealKey, factor) {
+  let { item } = findItem(id);
+  if (!item) return;
+  if (item.mod?.type === 'remove') { setMod(P(), ui.date, id, null); item = findItem(id).item; }
+  markEaten(P(), ui.date, item, mealKey, factor);
+}
+
+function sheetItem(id) {
+  const { item, meal } = findItem(id);
+  if (!item) return;
+  const cands = swapCandidates(item, P(), 8);
+  const done = item.status === 'eaten' || item.status === 'skipped';
+  openSheet(`<h3>${esc(item.food)}</h3>
+  <p class="muted">${esc(item.qty)} · ${r0(item.kcal)} kcal · ${esc(catLabel(item.category))} · ${esc(meal.name)}</p>
+  <p class="lbl">¿Cuánto comiste?</p>
+  <div class="row wrap">${[0.5, 0.75, 1, 1.5, 2].map((f) => `<button class="btn ${f === 1 ? 'primary' : ''}" data-act="eat" data-id="${id}" data-meal="${meal.key}" data-f="${f}">${f === 0.5 ? '½' : f === 0.75 ? '¾' : f === 1.5 ? '1½' : f}</button>`).join('')}</div>
+  ${done ? `<button class="btn block" data-act="unmark" data-id="${id}">Desmarcar</button>` : `<button class="btn ghost block" data-act="skip" data-id="${id}">No lo comí</button>`}
+  ${item.status !== 'eaten' ? `
+    <p class="lbl">Cambiar por algo más ligero (${esc(catLabel(item.category))})</p>
+    ${cands.length ? cands.map((c, k) => `<button class="opt" data-act="swap" data-id="${id}" data-k="${k}"><span>${esc(c.food)} <small class="muted">${esc(c.qty || '')}${c.src === 'plan' ? ' · del plan' : ''}</small></span><b>${r0(c.kcal)} <small class="neg">−${r0((item.base || item).kcal - c.kcal)}</small></b></button>`).join('') : '<p class="muted small">No hay alternativas más ligeras en esta categoría.</p>'}
+    <div class="row wrap">
+      ${item.mod ? `<button class="btn" data-act="restore" data-id="${id}">Volver al original</button>` : ''}
+      <button class="btn" data-act="reduce" data-id="${id}" data-f="0.5">Media porción</button>
+      ${item.category !== 'verdura' ? `<button class="btn ghost" data-act="remove" data-id="${id}">Quitar de hoy</button>` : ''}
+    </div>` : ''}`);
+  sheetItem.cands = cands;
+}
+
+function allFoods() {
+  const seen = new Set();
+  const out = [];
+  for (const [list, src] of [[state.custom, 'mio'], [planFoods(P().plan), 'plan'], [FOODS, 'base']]) {
+    for (const f of list) {
+      const k = norm(f.food) + '|' + norm(f.qty);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ ...f, src, _k: norm(f.food) });
+    }
+  }
+  return out;
+}
+
+function sheetLog(mealKey, replace = false) {
+  const v = dayView(P(), ui.date);
+  let preset = mealKey;
+  if (!preset && v.meals.length && ui.date === ymd()) {
+    const nm = nowMin();
+    const past = v.meals.filter((m) => hmToMin(m.time) <= nm + 60);
+    preset = (past[past.length - 1] || v.meals[0]).key;
+  }
+  openSheet(`<h3>Registrar comida</h3>
+  <input class="search" id="q" placeholder="Buscar: taco, manzana, refresco…" autocomplete="off" data-input="search">
+  <div id="results" class="results"></div>
+  <form id="logform" class="form">
+    <label class="field wide">Alimento <input name="food" required placeholder="Ej. 2 tacos al pastor"></label>
+    <div class="row">
+      <label class="field">Porción <input name="qty" placeholder="1 pieza"></label>
+      <label class="field">Porciones <input name="mult" type="number" step="0.5" min="0.5" value="1" inputmode="decimal"></label>
+    </div>
+    <div class="row">
+      <label class="field">kcal por porción <input name="kcal" type="number" inputmode="numeric" required></label>
+      <label class="field">Proteína g <input name="protein" type="number" inputmode="decimal" value="0"></label>
+    </div>
+    <div class="row">
+      <label class="field">Categoría <select name="category">${Object.entries(CATEGORIES).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
+      <label class="field">Comida <select name="meal">${v.meals.map((m) => `<option value="${m.key}" ${m.key === preset ? 'selected' : ''}>${esc(m.name)} ${esc(m.time)}</option>`).join('')}<option value="" ${!preset ? 'selected' : ''}>Fuera del plan</option></select></label>
+    </div>
+    ${v.meals.length ? `<label class="check"><input type="checkbox" name="replace" ${replace ? 'checked' : ''}> Reemplaza lo que faltaba de esa comida</label>` : ''}
+    <label class="check"><input type="checkbox" name="saveMine"> Guardar en mis alimentos</label>
+    <p class="total" id="logtotal"></p>
+    <button class="btn primary block" type="submit">Guardar</button>
+  </form>`);
+  renderResults('');
+  setTimeout(() => $('#q')?.focus(), 250);
+}
+
+function renderResults(q) {
+  const box = $('#results');
+  if (!box) return;
+  const n = norm(q);
+  const list = allFoods();
+  const res = n ? list.filter((f) => f._k.includes(n) || n.split(' ').every((w) => f._k.includes(w))).slice(0, 25)
+    : list.filter((f) => f.src !== 'base').slice(0, 8);
+  box.innerHTML = res.map((f, k) => `<button class="opt" data-act="pick" data-k="${k}"><span>${esc(f.food)} <small class="muted">${esc(f.qty || '')}${f.src === 'plan' ? ' · plan' : f.src === 'mio' ? ' · mío' : ''}</small></span><b>${r0(f.kcal)}</b></button>`).join('')
+    || (n ? '<p class="muted small">Sin resultados: escribe las calorías abajo (puedes guardarlo para la próxima).</p>' : '');
+  renderResults.list = res;
+  if (n && !res.length) { const f = $('#logform'); if (f) { f.food.value = q; f.category.value = guessCategory(q); } }
+}
+
+function updateLogTotal() {
+  const f = $('#logform');
+  if (!f) return;
+  const t = r0(num(f.kcal.value) * (num(f.mult.value) || 1));
+  $('#logtotal').textContent = t ? `Total: ${t} kcal` : '';
+}
+
+function submitLog(f) {
+  const p = P();
+  const mult = num(f.mult.value) || 1;
+  const kcal = num(f.kcal.value);
+  const food = f.food.value.trim();
+  if (!food || !(kcal >= 0)) return toast('Escribe el alimento y sus calorías');
+  const meal = f.meal.value || null;
+  const qty = f.qty.value.trim();
+  logEntry(p, ui.date, {
+    meal, food, qty: mult === 1 ? qty : `${mult}× ${qty || 'porción'}`, kcal: kcal * mult,
+    protein: num(f.protein.value) * mult, category: f.category.value, source: 'extra',
+  });
+  if (f.saveMine.checked && !state.custom.some((c) => norm(c.food) === norm(food) && norm(c.qty) === norm(qty))) {
+    state.custom.push({ food, qty, kcal, protein: num(f.protein.value), category: f.category.value });
+  }
+  if (meal && f.replace?.checked) {
+    const v = dayView(p, ui.date);
+    v.meals.find((m) => m.key === meal)?.items.filter((i) => i.status === 'pending').forEach((i) => skipItem(p, ui.date, i.id));
+  }
+  save();
+  closeSheet();
+  afterChange(true);
+}
+
+/** Tras cada registro: si te pasarías, ofrece el ajuste de inmediato. */
+function afterChange(auto = false) {
+  render();
+  const v = dayView(P(), ui.date);
+  if (auto && v.over > TOLERANCE) sheetAdjust(true);
+}
+
+function sheetAdjust(fresh = false) {
+  if (fresh) ui.locks = new Set();
+  const p = P();
+  const pr = propose(p, ui.date, ui.locks);
+  sheetAdjust.last = pr;
+  const rows = pr.changes.map((c) => {
+    const base = c.item.base || c.item;
+    const nk = r0(c.opt.kcal);
+    return `<div class="chg">
+      <div><small class="muted">${esc(c.item.mealName)}</small><div><b>${esc(base.food)}</b> → ${esc(c.opt.type === 'remove' ? 'quitar' : c.opt.type === 'reduce' ? c.opt.label.toLowerCase() : c.opt.swap.food + (c.opt.swap.qty ? ` (${c.opt.swap.qty})` : ''))}</div>
+      <small class="neg">−${r0(base.kcal - nk)} kcal</small></div>
+      <button class="icon sm" data-act="adj-reject" data-id="${c.item.id}" data-type="${c.opt.type}" aria-label="No quiero este cambio">✕</button>
+    </div>`;
+  }).join('');
+  const over = pr.consumed - pr.target;
+  openSheet(`<h3>Ajuste sugerido</h3>
+  <p class="muted">Meta ${pr.target} · comido ${pr.consumed} · ${pr.budget >= 0 ? `te quedan ${pr.budget} kcal` : `ya vas ${-pr.budget} kcal arriba`}.
+  Con el plan llegarías a <b>${pr.before}</b>.</p>
+  ${rows ? `<p class="lbl">Cambios con la menor alteración posible (toca ✕ si no te late uno y recalculo):</p>${rows}` : '<p>No hay nada que ajustar en lo que queda del día.</p>'}
+  <p class="total">Terminarías el día en <b>${pr.after}</b> kcal</p>
+  ${pr.excess > TOLERANCE ? `<div class="note">${over > 0 ? `Ya comiste ${over} kcal más que tu meta.` : `Aun con el ajuste máximo quedarías ${pr.excess} kcal arriba.`} No te recomiendo saltarte comidas: mejor repartir el exceso.
+    <button class="btn block" data-act="spread" data-x="${pr.excess}">Repartir ${pr.excess} kcal en los próximos 3 días</button></div>` : ''}
+  <div class="row"><button class="btn ghost" data-act="close">Ahora no</button>${rows ? '<button class="btn primary grow" data-act="adj-apply">Aplicar cambios</button>' : ''}</div>`);
+}
+
+function sheetImport() {
+  openSheet(`<h3>Cargar plan</h3>
+  <p class="muted small">Pega la respuesta de Claude/ChatGPT (JSON) o sube el archivo.</p>
+  <textarea id="plantext" rows="8" placeholder='{"nombre": "...", "dias": [...]}'></textarea>
+  <div class="row wrap">
+    <label class="btn">Subir archivo<input type="file" accept=".json,.txt,.md,application/json,text/plain" data-change="planfile" hidden></label>
+    <button class="btn" data-act="copy-prompt">📋 Copiar prompt</button>
+    <button class="btn primary grow" data-act="parse-plan">Revisar</button>
+  </div>
+  <div id="preview"></div>`);
+}
+
+function showPreview(text) {
+  try {
+    const plans = normalizeImport(parsePlanText(text));
+    ui.pendingImport = plans;
+    const prof = P();
+    $('#preview').innerHTML = `<div class="card inner">${plans.map(({ personName, plan }, k) => `
+      <p><b>${esc(plan.name)}</b>${personName ? ` · para <b>${esc(personName)}</b>` : ''}</p>
+      <p class="muted small">${plan.days.length} día(s) · ${sum(plan.days, (d) => d.meals.length)} comidas · ~${plan.avgKcal} kcal/día · meta ${plan.dailyTarget}</p>
+      ${plan.warnings.length ? `<ul class="small warnlist">${plan.warnings.slice(0, 5).map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+      ${personName ? `<label class="field">Guardar en <select data-k="${k}" class="imp-target">
+        ${state.profiles.map((x) => `<option value="${x.id}" ${norm(x.name) === norm(personName) ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}
+        <option value="new" ${state.profiles.some((x) => norm(x.name) === norm(personName)) ? '' : 'selected'}>Nueva persona: ${esc(personName)}</option></select></label>` : ''}`).join('<hr>')}
+      <label class="field">Empieza el <input type="date" id="impstart" value="${ymd()}"></label>
+      <label class="check"><input type="checkbox" id="imptarget" checked> Usar la meta del plan como meta diaria</label>
+      <button class="btn primary block" data-act="save-plan">Guardar${plans.length === 1 ? ` en ${esc(prof.name)}` : ''}</button>
+    </div>`;
+  } catch (e) {
+    ui.pendingImport = null;
+    $('#preview').innerHTML = `<p class="note">${esc(e.message)}</p>`;
+  }
+}
+
+function savePlan() {
+  const plans = ui.pendingImport;
+  if (!plans) return;
+  const start = $('#impstart').value || ymd();
+  const useTarget = $('#imptarget').checked;
+  const sel = $$('.imp-target');
+  plans.forEach(({ personName, plan }, k) => {
+    let prof = P();
+    if (personName) {
+      const val = sel.find((s) => Number(s.dataset.k) === k)?.value;
+      prof = val === 'new' ? addProfile(personName) : state.profiles.find((x) => x.id === val) || prof;
+    }
+    prof.plan = plan;
+    prof.planStart = start;
+    if (useTarget) prof.target = plan.dailyTarget;
+  });
+  save();
+  ui.pendingImport = null;
+  closeSheet();
+  ui.tab = 'hoy';
+  ui.date = ymd();
+  render();
+  scheduleToday();
+  toast('Plan guardado ✓');
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast('Copiado. Pégalo en Claude o ChatGPT.'); }
+  catch { openSheet(`<h3>Prompt</h3><textarea rows="14" readonly>${esc(text)}</textarea>`); }
+}
+
+// ---------------- eventos ----------------
+const actions = {
+  go: (el) => { ui.tab = el.dataset.tab; render(); },
+  close: closeSheet,
+  'day-prev': () => { ui.date = addDays(ui.date, -1); render(); },
+  'day-next': () => { ui.date = addDays(ui.date, 1); render(); },
+  'day-today': () => { ui.date = ymd(); render(); },
+  'mon-prev': () => { const d = parseYmd(ui.month + '-01'); d.setMonth(d.getMonth() - 1); ui.month = ymd(d).slice(0, 7); render(); },
+  'mon-next': () => { const d = parseYmd(ui.month + '-01'); d.setMonth(d.getMonth() + 1); ui.month = ymd(d).slice(0, 7); render(); },
+  'cal-day': (el) => { ui.date = el.dataset.date; ui.tab = 'hoy'; render(); window.scrollTo(0, 0); },
+  toggle: (el) => {
+    const { item } = findItem(el.dataset.id);
+    if (!item) return;
+    if (item.status === 'pending' || item.status === 'removed') eatItem(item.id, el.dataset.meal, 1);
+    else unmark(P(), ui.date, item.id);
+    afterChange(true);
+  },
+  item: (el) => sheetItem(el.dataset.id),
+  eat: (el) => { eatItem(el.dataset.id, el.dataset.meal, Number(el.dataset.f)); closeSheet(); afterChange(true); },
+  unmark: (el) => { unmark(P(), ui.date, el.dataset.id); closeSheet(); render(); },
+  skip: (el) => { skipItem(P(), ui.date, el.dataset.id); closeSheet(); render(); },
+  swap: (el) => { const c = sheetItem.cands[Number(el.dataset.k)]; setMod(P(), ui.date, el.dataset.id, { type: 'swap', factor: 1, swap: c }); closeSheet(); render(); toast(`Cambiado por ${c.food}`); },
+  reduce: (el) => { setMod(P(), ui.date, el.dataset.id, { type: 'reduce', factor: Number(el.dataset.f) }); closeSheet(); render(); },
+  remove: (el) => { setMod(P(), ui.date, el.dataset.id, { type: 'remove', factor: 0 }); closeSheet(); render(); },
+  restore: (el) => { setMod(P(), ui.date, el.dataset.id, null); closeSheet(); afterChange(true); },
+  log: (el) => sheetLog(el.dataset.meal || null, !!el.dataset.meal),
+  'del-entry': (el) => { deleteEntry(P(), ui.date, el.dataset.id); render(); },
+  pick: (el) => {
+    const f = renderResults.list[Number(el.dataset.k)];
+    const form = $('#logform');
+    form.food.value = f.food; form.qty.value = f.qty || ''; form.kcal.value = r0(f.kcal);
+    form.protein.value = f.protein || 0; form.category.value = f.category || 'otro';
+    updateLogTotal();
+    form.mult.focus();
+  },
+  'ci-plan': (el) => {
+    const v = dayView(P(), ui.date);
+    v.meals.find((m) => m.key === el.dataset.meal)?.items.filter((i) => i.status === 'pending').forEach((i) => markEaten(P(), ui.date, i, el.dataset.meal, 1));
+    afterChange(true);
+  },
+  'ci-other': (el) => sheetLog(el.dataset.meal, true),
+  'ci-none': (el) => {
+    const v = dayView(P(), ui.date);
+    v.meals.find((m) => m.key === el.dataset.meal)?.items.filter((i) => i.status === 'pending').forEach((i) => skipItem(P(), ui.date, i.id));
+    render();
+  },
+  adjust: () => sheetAdjust(true),
+  'adj-reject': (el) => { ui.locks.add(el.dataset.id); const { item } = findItem(el.dataset.id); if (item) rejectPref(P().id, (item.base || item).food, el.dataset.type); sheetAdjust(); },
+  'adj-apply': () => { applyProposal(P(), ui.date, sheetAdjust.last); closeSheet(); render(); toast('Ajuste aplicado ✓'); },
+  spread: (el) => {
+    const r = spreadExcess(P(), ui.date, Number(el.dataset.x));
+    closeSheet(); render();
+    toast(r.applied.length ? `Meta reducida ${r.applied.map((a) => a.kcal).join(' / ')} kcal en los próximos días${r.left ? ` (${r.left} kcal no los reparto: no conviene recortar más de 10% por día)` : ''}` : 'No se pudo repartir sin bajar del mínimo diario');
+  },
+  import: sheetImport,
+  example: () => { sheetImport(); $('#plantext').value = JSON.stringify(EXAMPLE, null, 2); showPreview($('#plantext').value); },
+  'copy-prompt': () => copy(PROMPT),
+  'parse-plan': () => showPreview($('#plantext').value),
+  'save-plan': savePlan,
+  'share-plan': async () => {
+    const p = P();
+    const text = JSON.stringify({ ...p.plan, warnings: undefined }, null, 2);
+    const file = new File([text], 'plan-bocado.json', { type: 'application/json' });
+    if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: p.plan.name }); return; } catch {} }
+    download('plan-bocado.json', text);
+  },
+  'del-plan': () => { if (confirm('¿Quitar el plan? Tu diario se conserva.')) { P().plan = null; save(); render(); } },
+  'add-profile': () => { const n = prompt('Nombre de la persona'); if (n) { const p = addProfile(n.trim()); state.activeId = p.id; save(); render(); } },
+  'use-profile': (el) => { state.activeId = el.dataset.id; save(); ui.date = ymd(); render(); },
+  'del-profile': (el) => {
+    const x = state.profiles.find((q) => q.id === el.dataset.id);
+    if (!x || !confirm(`¿Eliminar a ${x.name} y todo su diario? No se puede deshacer.`)) return;
+    state.profiles = state.profiles.filter((q) => q.id !== x.id);
+    delete state.logs[x.id];
+    if (state.activeId === x.id) state.activeId = state.profiles[0].id;
+    save(); render();
+  },
+  'switch-profile': () => {
+    if (state.profiles.length < 2) { ui.tab = 'perfil'; return render(); }
+    const i = state.profiles.findIndex((q) => q.id === state.activeId);
+    state.activeId = state.profiles[(i + 1) % state.profiles.length].id;
+    save(); render(); toast(`Ahora: ${P().name}`);
+  },
+  notif: async () => {
+    const r = await enableNotifications();
+    save(); render(); scheduleToday();
+    toast(r === 'granted' ? 'Notificaciones activadas ✓' : r === 'unsupported' ? 'Este navegador no soporta notificaciones. En iPhone instala la app primero.' : 'No se dio permiso');
+  },
+  ics: () => {
+    const p = P();
+    if (!p.plan) return toast('Primero carga un plan');
+    download(`recordatorios-${norm(p.name).replace(/\W+/g, '-')}.ics`, buildICS(p), 'text/calendar');
+    toast('Abre el archivo para agregarlo a tu calendario');
+  },
+  backup: () => download(`bocado-respaldo-${ymd()}.json`, JSON.stringify(state)),
+};
+
+document.addEventListener('click', (ev) => {
+  const nav = ev.target.closest('#nav button');
+  if (nav) { ui.tab = nav.dataset.tab; if (ui.tab === 'hoy') ui.date = ui.date || ymd(); render(); window.scrollTo(0, 0); return; }
+  if (ev.target.id === 'sheet') return closeSheet();
+  const el = ev.target.closest('[data-act]');
+  if (el && actions[el.dataset.act]) { ev.preventDefault(); actions[el.dataset.act](el); }
+});
+
+document.addEventListener('input', (ev) => {
+  if (ev.target.dataset.input === 'search') renderResults(ev.target.value);
+  if (ev.target.form?.id === 'logform') updateLogTotal();
+});
+
+document.addEventListener('submit', (ev) => {
+  if (ev.target.id === 'logform') { ev.preventDefault(); submitLog(ev.target); }
+});
+
+document.addEventListener('change', async (ev) => {
+  const el = ev.target;
+  const ch = el.dataset.change;
+  if (!ch) return;
+  const prof = state.profiles.find((q) => q.id === el.dataset.id);
+  if (ch === 'pname' && prof) prof.name = el.value.trim() || prof.name;
+  if (ch === 'ptarget' && prof) prof.target = Math.max(800, r0(num(el.value))) || prof.target;
+  if (ch === 'pfloor' && prof) prof.floor = Math.max(800, r0(num(el.value))) || prof.floor;
+  if (ch === 'askDelay') { state.settings.askDelay = Number(el.value); scheduleToday(); }
+  if (ch === 'plan-start') { P().planStart = el.value || ymd(); scheduleToday(); }
+  if (ch === 'planfile' && el.files[0]) { const t = await el.files[0].text(); $('#plantext').value = t; showPreview(t); return; }
+  if (ch === 'restore' && el.files[0]) {
+    try { replaceState(JSON.parse(await el.files[0].text())); toast('Respaldo restaurado ✓'); scheduleToday(); }
+    catch (e) { toast('No pude leer el respaldo: ' + e.message); }
+  }
+  save();
+  render();
+});
+
+window.addEventListener('hashchange', () => {
+  const t = location.hash.slice(1);
+  if (t !== ui.tab && ['hoy', 'calendario', 'diario', 'plan', 'perfil'].includes(t)) { ui.tab = t; if (t === 'hoy') ui.date = ymd(); render(); }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    if (ui.date < ymd() && ui.tab === 'hoy' && ui._lastVisible === ui.date) ui.date = ymd();
+    render(); scheduleToday();
+  } else ui._lastVisible = ymd();
+});
+
+// ---------------- inicio ----------------
+const initialTab = location.hash.slice(1);
+if (['hoy', 'calendario', 'diario', 'plan', 'perfil'].includes(initialTab)) ui.tab = initialTab;
+render();
+scheduleToday();
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+navigator.storage?.persist?.().catch(() => {});
+window.__bocado = { state, ui, render };

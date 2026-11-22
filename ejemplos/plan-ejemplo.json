@@ -1,0 +1,643 @@
+{
+  "nombre": "Plan de ejemplo (por día de la semana)",
+  "calorias_diarias": 1700,
+  "dias": [
+    {
+      "dia": "lunes",
+      "comidas": [
+        {
+          "nombre": "Desayuno",
+          "hora": "08:00",
+          "alimentos": [
+            {
+              "alimento": "Avena con leche descremada",
+              "cantidad": "40 g + 1 taza",
+              "kcal": 233,
+              "proteina": 13,
+              "categoria": "carbohidrato",
+              "alternativas": [
+                {
+                  "alimento": "Pan integral",
+                  "cantidad": "2 rebanadas",
+                  "kcal": 140,
+                  "proteina": 6,
+                  "categoria": "carbohidrato"
+                }
+              ]
+            },
+            {
+              "alimento": "Plátano",
+              "cantidad": "1 pieza",
+              "kcal": 105,
+              "proteina": 1,
+              "categoria": "fruta",
+              "alternativas": [
+                {
+                  "alimento": "Fresas",
+                  "cantidad": "1 taza",
+                  "kcal": 50,
+                  "proteina": 1,
+                  "categoria": "fruta"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "nombre": "Comida",
+          "hora": "14:30",
+          "alimentos": [
+            {
+              "alimento": "Pechuga de pollo a la plancha",
+              "cantidad": "150 g",
+              "kcal": 250,
+              "proteina": 46,
+              "categoria": "proteina"
+            },
+            {
+              "alimento": "Arroz integral",
+              "cantidad": "1 taza",
+              "kcal": 216,
+              "proteina": 5,
+              "categoria": "carbohidrato"
+            },
+            {
+              "alimento": "Ensalada verde",
+              "cantidad": "1 plato",
+              "kcal": 30,
+              "proteina": 2,
+              "categoria": "verdura"
+            },
+            {
+              "alimento": "Aguacate",
+              "cantidad": "⅓ pieza",
+              "kcal": 80,
+              "proteina": 1,
+              "categoria": "grasa",
+              "opcional": true
+            }
+          ]
+        },
+        {
+          "nombre": "Cena",
+          "hora": "20:30",
+          "alimentos": [
+            {
+              "alimento": "Tacos de pollo asado",
+              "cantidad": "2 piezas",
+              "kcal": 260,
+              "proteina": 20,
+              "categoria": "platillo"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "dia": "martes",
+      "comidas": [
+        {
+          "nombre": "Desayuno",
+          "hora": "08:00",
+          "alimentos": [
+            {
+              "alimento": "Avena con leche descremada",
+              "cantidad": "40 g + 1 taza",
+              "kcal": 233,
+              "proteina": 13,
+              "categoria": "carbohidrato",
+              "alternativas": [
+                {
+                  "alimento": "Pan integral",
+                  "cantidad": "2 rebanadas",
+                  "kcal": 140,
+                  "proteina": 6,
+                  "categoria": "carbohidrato"
+                }
+              ]
+            },
+            {
+              "alimento": "Plátano",
+              "cantidad": "1 pieza",
+              "kcal": 105,
+              "proteina": 1,
+              "categoria": "fruta",
+              "alternativas": [
+                {
+                  "alimento": "Fresas",
+                  "cantidad": "1 taza",
+                  "kcal": 50,
+                  "proteina": 1,
+                  "categoria": "fruta"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "nombre": "Comida",
+          "hora": "14:30",
+          "alimentos": [
+            {
+              "alimento": "Pechuga de pollo a la plancha",
+              "cantidad": "150 g",
+              "kcal": 250,
+              "proteina": 46,
+              "categoria": "proteina"
+            },
+            {
+              "alimento": "Arroz integral",
+              "cantidad": "1 taza",
+              "kcal": 216,
+              "proteina": 5,
+              "categoria": "carbohidrato"
+            },
+            {
+              "alimento": "Ensalada verde",
+              "cantidad": "1 plato",
+              "kcal": 30,
+              "proteina": 2,
+              "categoria": "verdura"
+            },
+            {
+              "alimento": "Aguacate",
+              "cantidad": "⅓ pieza",
+              "kcal": 80,
+              "proteina": 1,
+              "categoria": "grasa",
+              "opcional": true
+            }
+          ]
+        },
+        {
+          "nombre": "Cena",
+          "hora": "20:30",
+          "alimentos": [
+            {
+              "alimento": "Tacos de pollo asado",
+              "cantidad": "2 piezas",
+              "kcal": 260,
+              "proteina": 20,
+              "categoria": "platillo"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "dia": "miércoles",
+      "comidas": [
+        {
+          "nombre": "Desayuno",
+          "hora": "08:00",
+          "alimentos": [
+            {
+              "alimento": "Avena con leche descremada",
+              "cantidad": "40 g + 1 taza",
+              "kcal": 233,
+              "proteina": 13,
+              "categoria": "carbohidrato",
+              "alternativas": [
+                {
+                  "alimento": "Pan integral",
+                  "cantidad": "2 rebanadas",
+                  "kcal": 140,
+                  "proteina": 6,
+                  "categoria": "carbohidrato"
+                }
+              ]
+            },
+            {
+              "alimento": "Plátano",
+              "cantidad": "1 pieza",
+              "kcal": 105,
+              "proteina": 1,
+              "categoria": "fruta",
+              "alternativas": [
+                {
+                  "alimento": "Fresas",
+                  "cantidad": "1 taza",
+                  "kcal": 50,
+                  "proteina": 1,
+                  "categoria": "fruta"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "nombre": "Comida",
+          "hora": "14:30",
+          "alimentos": [
+            {
+              "alimento": "Pechuga de pollo a la plancha",
+              "cantidad": "150 g",
+              "kcal": 250,
+              "proteina": 46,
+              "categoria": "proteina"
+            },
+            {
+              "alimento": "Arroz integral",
+              "cantidad": "1 taza",
+              "kcal": 216,
+              "proteina": 5,
+              "categoria": "carbohidrato"
+            },
+            {
+              "alimento": "Ensalada verde",
+              "cantidad": "1 plato",
+              "kcal": 30,
+              "proteina": 2,
+              "categoria": "verdura"
+            },
+            {
+              "alimento": "Aguacate",
+              "cantidad": "⅓ pieza",
+              "kcal": 80,
+              "proteina": 1,
+              "categoria": "grasa",
+              "opcional": true
+            }
+          ]
+        },
+        {
+          "nombre": "Cena",
+          "hora": "20:30",
+          "alimentos": [
+            {
+              "alimento": "Tacos de pollo asado",
+              "cantidad": "2 piezas",
+              "kcal": 260,
+              "proteina": 20,
+              "categoria": "platillo"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "dia": "jueves",
+      "comidas": [
+        {
+          "nombre": "Desayuno",
+          "hora": "08:00",
+          "alimentos": [
+            {
+              "alimento": "Avena con leche descremada",
+              "cantidad": "40 g + 1 taza",
+              "kcal": 233,
+              "proteina": 13,
+              "categoria": "carbohidrato",
+              "alternativas": [
+                {
+                  "alimento": "Pan integral",
+                  "cantidad": "2 rebanadas",
+                  "kcal": 140,
+                  "proteina": 6,
+                  "categoria": "carbohidrato"
+                }
+              ]
+            },
+            {
+              "alimento": "Plátano",
+              "cantidad": "1 pieza",
+              "kcal": 105,
+              "proteina": 1,
+              "categoria": "fruta",
+              "alternativas": [
+                {
+                  "alimento": "Fresas",
+                  "cantidad": "1 taza",
+                  "kcal": 50,
+                  "proteina": 1,
+                  "categoria": "fruta"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "nombre": "Comida",
+          "hora": "14:30",
+          "alimentos": [
+            {
+              "alimento": "Pechuga de pollo a la plancha",
+              "cantidad": "150 g",
+              "kcal": 250,
+              "proteina": 46,
+              "categoria": "proteina"
+            },
+            {
+              "alimento": "Arroz integral",
+              "cantidad": "1 taza",
+              "kcal": 216,
+              "proteina": 5,
+              "categoria": "carbohidrato"
+            },
+            {
+              "alimento": "Ensalada verde",
+              "cantidad": "1 plato",
+              "kcal": 30,
+              "proteina": 2,
+              "categoria": "verdura"
+            },
+            {
+              "alimento": "Aguacate",
+              "cantidad": "⅓ pieza",
+              "kcal": 80,
+              "proteina": 1,
+              "categoria": "grasa",
+              "opcional": true
+            }
+          ]
+        },
+        {
+          "nombre": "Cena",
+          "hora": "20:30",
+          "alimentos": [
+            {
+              "alimento": "Tacos de pollo asado",
+              "cantidad": "2 piezas",
+              "kcal": 260,
+              "proteina": 20,
+              "categoria": "platillo"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "dia": "viernes",
+      "comidas": [
+        {
+          "nombre": "Desayuno",
+          "hora": "08:00",
+          "alimentos": [
+            {
+              "alimento": "Avena con leche descremada",
+              "cantidad": "40 g + 1 taza",
+              "kcal": 233,
+              "proteina": 13,
+              "categoria": "carbohidrato",
+              "alternativas": [
+                {
+                  "alimento": "Pan integral",
+                  "cantidad": "2 rebanadas",
+                  "kcal": 140,
+                  "proteina": 6,
+                  "categoria": "carbohidrato"
+                }
+              ]
+            },
+            {
+              "alimento": "Plátano",
+              "cantidad": "1 pieza",
+              "kcal": 105,
+              "proteina": 1,
+              "categoria": "fruta",
+              "alternativas": [
+                {
+                  "alimento": "Fresas",
+                  "cantidad": "1 taza",
+                  "kcal": 50,
+                  "proteina": 1,
+                  "categoria": "fruta"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "nombre": "Comida",
+          "hora": "14:30",
+          "alimentos": [
+            {
+              "alimento": "Pechuga de pollo a la plancha",
+              "cantidad": "150 g",
+              "kcal": 250,
+              "proteina": 46,
+              "categoria": "proteina"
+            },
+            {
+              "alimento": "Arroz integral",
+              "cantidad": "1 taza",
+              "kcal": 216,
+              "proteina": 5,
+              "categoria": "carbohidrato"
+            },
+            {
+              "alimento": "Ensalada verde",
+              "cantidad": "1 plato",
+              "kcal": 30,
+              "proteina": 2,
+              "categoria": "verdura"
+            },
+            {
+              "alimento": "Aguacate",
+              "cantidad": "⅓ pieza",
+              "kcal": 80,
+              "proteina": 1,
+              "categoria": "grasa",
+              "opcional": true
+            }
+          ]
+        },
+        {
+          "nombre": "Cena",
+          "hora": "20:30",
+          "alimentos": [
+            {
+              "alimento": "Tacos de pollo asado",
+              "cantidad": "2 piezas",
+              "kcal": 260,
+              "proteina": 20,
+              "categoria": "platillo"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "dia": "sábado",
+      "comidas": [
+        {
+          "nombre": "Desayuno",
+          "hora": "08:00",
+          "alimentos": [
+            {
+              "alimento": "Avena con leche descremada",
+              "cantidad": "40 g + 1 taza",
+              "kcal": 233,
+              "proteina": 13,
+              "categoria": "carbohidrato",
+              "alternativas": [
+                {
+                  "alimento": "Pan integral",
+                  "cantidad": "2 rebanadas",
+                  "kcal": 140,
+                  "proteina": 6,
+                  "categoria": "carbohidrato"
+                }
+              ]
+            },
+            {
+              "alimento": "Plátano",
+              "cantidad": "1 pieza",
+              "kcal": 105,
+              "proteina": 1,
+              "categoria": "fruta",
+              "alternativas": [
+                {
+                  "alimento": "Fresas",
+                  "cantidad": "1 taza",
+                  "kcal": 50,
+                  "proteina": 1,
+                  "categoria": "fruta"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "nombre": "Comida",
+          "hora": "14:30",
+          "alimentos": [
+            {
+              "alimento": "Pechuga de pollo a la plancha",
+              "cantidad": "150 g",
+              "kcal": 250,
+              "proteina": 46,
+              "categoria": "proteina"
+            },
+            {
+              "alimento": "Arroz integral",
+              "cantidad": "1 taza",
+              "kcal": 216,
+              "proteina": 5,
+              "categoria": "carbohidrato"
+            },
+            {
+              "alimento": "Ensalada verde",
+              "cantidad": "1 plato",
+              "kcal": 30,
+              "proteina": 2,
+              "categoria": "verdura"
+            },
+            {
+              "alimento": "Aguacate",
+              "cantidad": "⅓ pieza",
+              "kcal": 80,
+              "proteina": 1,
+              "categoria": "grasa",
+              "opcional": true
+            }
+          ]
+        },
+        {
+          "nombre": "Cena",
+          "hora": "20:30",
+          "alimentos": [
+            {
+              "alimento": "Tacos de pollo asado",
+              "cantidad": "2 piezas",
+              "kcal": 260,
+              "proteina": 20,
+              "categoria": "platillo"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "dia": "domingo",
+      "comidas": [
+        {
+          "nombre": "Desayuno",
+          "hora": "08:00",
+          "alimentos": [
+            {
+              "alimento": "Avena con leche descremada",
+              "cantidad": "40 g + 1 taza",
+              "kcal": 233,
+              "proteina": 13,
+              "categoria": "carbohidrato",
+              "alternativas": [
+                {
+                  "alimento": "Pan integral",
+                  "cantidad": "2 rebanadas",
+                  "kcal": 140,
+                  "proteina": 6,
+                  "categoria": "carbohidrato"
+                }
+              ]
+            },
+            {
+              "alimento": "Plátano",
+              "cantidad": "1 pieza",
+              "kcal": 105,
+              "proteina": 1,
+              "categoria": "fruta",
+              "alternativas": [
+                {
+                  "alimento": "Fresas",
+                  "cantidad": "1 taza",
+                  "kcal": 50,
+                  "proteina": 1,
+                  "categoria": "fruta"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "nombre": "Comida",
+          "hora": "14:30",
+          "alimentos": [
+            {
+              "alimento": "Pechuga de pollo a la plancha",
+              "cantidad": "150 g",
+              "kcal": 250,
+              "proteina": 46,
+              "categoria": "proteina"
+            },
+            {
+              "alimento": "Arroz integral",
+              "cantidad": "1 taza",
+              "kcal": 216,
+              "proteina": 5,
+              "categoria": "carbohidrato"
+            },
+            {
+              "alimento": "Ensalada verde",
+              "cantidad": "1 plato",
+              "kcal": 30,
+              "proteina": 2,
+              "categoria": "verdura"
+            },
+            {
+              "alimento": "Aguacate",
+              "cantidad": "⅓ pieza",
+              "kcal": 80,
+              "proteina": 1,
+              "categoria": "grasa",
+              "opcional": true
+            }
+          ]
+        },
+        {
+          "nombre": "Cena",
+          "hora": "20:30",
+          "alimentos": [
+            {
+              "alimento": "Tacos de pollo asado",
+              "cantidad": "2 piezas",
+              "kcal": 260,
+              "proteina": 20,
+              "categoria": "platillo"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

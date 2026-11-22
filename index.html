@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Bocado</title>
+  <meta name="description" content="Plan de comidas, diario de calorías y ajustes en el momento.">
+  <meta name="theme-color" content="#2f7d5b" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111714" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Bocado">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header id="top">
+    <span class="brand">Bocado</span>
+    <button id="who" class="chip" data-act="switch-profile" aria-label="Cambiar persona">Yo</button>
+  </header>
+  <main id="main"></main>
+  <nav id="nav">
+    <button data-tab="hoy"><span>●</span>Hoy</button>
+    <button data-tab="calendario"><span>▦</span>Calendario</button>
+    <button data-tab="diario"><span>≡</span>Diario</button>
+    <button data-tab="plan"><span>◎</span>Plan</button>
+    <button data-tab="perfil"><span>☺</span>Perfil</button>
+  </nav>
+  <div id="sheet" aria-hidden="true"><div id="sheet-body" role="dialog" aria-modal="true"></div></div>
+  <div id="toast" role="status"></div>
+  <noscript>Bocado necesita JavaScript.</noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
