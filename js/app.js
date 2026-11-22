@@ -105,7 +105,7 @@ function viewHoy() {
     </section>`;
   }
   if (v.extras.length) {
-    h += `<section class="card meal"><header><b>Fuera del plan</b></header>${v.extras.map(entryRow).join('')}</section>`;
+    h += `<section class="card meal"><header><b>Fuera de horario</b></header>${[...v.extras].sort((a, b) => a.at.localeCompare(b.at)).map(entryRow).join('')}</section>`;
   }
   if (!p.plan) {
     h += `<section class="card empty"><p><b>Aún no tienes plan.</b></p><p class="muted">Pide a Claude o ChatGPT tu plan y cárgalo aquí. Mientras, puedes registrar lo que comes.</p>
@@ -132,7 +132,7 @@ function itemRow(i, mealKey) {
 function entryRow(e) {
   return `<div class="item st-eaten extra">
     <span class="tick">✓</span>
-    <div class="it-main"><div class="it-name">${esc(e.food)}</div><div class="it-sub">${esc(e.qty || '')}${e.qty ? ' · ' : ''}${esc(catLabel(e.category))}</div></div>
+    <div class="it-main"><div class="it-name">${esc(e.food)}</div><div class="it-sub">${esc(new Date(e.at).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }))} · ${e.qty ? esc(e.qty) + ' · ' : ''}${esc(catLabel(e.category))}</div></div>
     <div class="it-kcal">${r0(e.kcal)}</div>
     <button class="icon sm" data-act="del-entry" data-id="${e.id}" aria-label="Borrar">✕</button>
   </div>`;
@@ -322,38 +322,55 @@ function allFoods() {
   return out;
 }
 
+const hhmm = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+/** Comida del plan más cercana a una hora (±60 min); si no hay, es "fuera de horario". */
+function mealForTime(meals, min) {
+  let best = null, bd = 61;
+  for (const m of meals) { const d = Math.abs(hmToMin(m.time) - min); if (d < bd) { bd = d; best = m; } }
+  return best ? best.key : '';
+}
+
 function sheetLog(mealKey, replace = false) {
   const v = dayView(P(), ui.date);
-  let preset = mealKey;
-  if (!preset && v.meals.length && ui.date === ymd()) {
-    const nm = nowMin();
-    const past = v.meals.filter((m) => hmToMin(m.time) <= nm + 60);
-    preset = (past[past.length - 1] || v.meals[0]).key;
-  }
-  openSheet(`<h3>Registrar comida</h3>
-  <input class="search" id="q" placeholder="Buscar: taco, manzana, refresco…" autocomplete="off" data-input="search">
+  const meal = v.meals.find((m) => m.key === mealKey);
+  const time = ui.date === ymd() ? hhmm(nowMin()) : meal ? meal.time : '12:00';
+  const preset = mealKey || mealForTime(v.meals, hmToMin(time));
+  ui.logMealManual = !!mealKey;
+  openSheet(`<h3>¿Qué estás comiendo?</h3>
+  <label class="field timefield">Hora <input type="time" name="time" form="logform" value="${time}" data-input="logtime" required></label>
+  <input class="search" id="q" placeholder="Escribe: taco, manzana, refresco…" autocomplete="off" data-input="search">
   <div id="results" class="results"></div>
-  <form id="logform" class="form">
-    <label class="field wide">Alimento <input name="food" required placeholder="Ej. 2 tacos al pastor"></label>
+  <form id="logform" class="form" hidden>
+    <p class="lbl" id="formtitle"></p>
+    <label class="field wide">Alimento <input name="food" required placeholder="Ej. Tacos al pastor"></label>
     <div class="row">
       <label class="field">Porción <input name="qty" placeholder="1 pieza"></label>
       <label class="field">Porciones <input name="mult" type="number" step="0.5" min="0.5" value="1" inputmode="decimal"></label>
     </div>
     <div class="row">
-      <label class="field">kcal por porción <input name="kcal" type="number" inputmode="numeric" required></label>
+      <label class="field">kcal por porción <input name="kcal" type="number" inputmode="numeric" min="0" required></label>
       <label class="field">Proteína g <input name="protein" type="number" inputmode="decimal" value="0"></label>
     </div>
     <div class="row">
       <label class="field">Categoría <select name="category">${Object.entries(CATEGORIES).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
-      <label class="field">Comida <select name="meal">${v.meals.map((m) => `<option value="${m.key}" ${m.key === preset ? 'selected' : ''}>${esc(m.name)} ${esc(m.time)}</option>`).join('')}<option value="" ${!preset ? 'selected' : ''}>Fuera del plan</option></select></label>
+      <label class="field">Cuenta como <select name="meal" data-input="logmeal">${v.meals.map((m) => `<option value="${m.key}" ${m.key === preset ? 'selected' : ''}>${esc(m.name)} ${esc(m.time)}</option>`).join('')}<option value="" ${!preset ? 'selected' : ''}>Fuera de horario</option></select></label>
     </div>
     ${v.meals.length ? `<label class="check"><input type="checkbox" name="replace" ${replace ? 'checked' : ''}> Reemplaza lo que faltaba de esa comida</label>` : ''}
     <label class="check"><input type="checkbox" name="saveMine"> Guardar en mis alimentos</label>
     <p class="total" id="logtotal"></p>
-    <button class="btn primary block" type="submit">Guardar</button>
+    <div class="row"><button class="btn ghost" type="button" data-act="log-back">‹ Buscar otro</button><button class="btn primary grow" type="submit">Guardar</button></div>
   </form>`);
   renderResults('');
   setTimeout(() => $('#q')?.focus(), 250);
+}
+
+function showLogForm(title) {
+  const f = $('#logform');
+  f.hidden = false;
+  $('#formtitle').textContent = title;
+  $('#q').hidden = true;
+  $('#results').hidden = true;
+  updateLogTotal();
 }
 
 function renderResults(q) {
@@ -363,10 +380,11 @@ function renderResults(q) {
   const list = allFoods();
   const res = n ? list.filter((f) => f._k.includes(n) || n.split(' ').every((w) => f._k.includes(w))).slice(0, 25)
     : list.filter((f) => f.src !== 'base').slice(0, 8);
-  box.innerHTML = res.map((f, k) => `<button class="opt" data-act="pick" data-k="${k}"><span>${esc(f.food)} <small class="muted">${esc(f.qty || '')}${f.src === 'plan' ? ' · plan' : f.src === 'mio' ? ' · mío' : ''}</small></span><b>${r0(f.kcal)}</b></button>`).join('')
-    || (n ? '<p class="muted small">Sin resultados: escribe las calorías abajo (puedes guardarlo para la próxima).</p>' : '');
+  const exact = res.some((f) => f._k === n);
+  box.innerHTML = (n && !res.length ? `<p class="muted small">No encontré «${esc(q.trim())}» en tus alimentos.</p>` : '')
+    + res.map((f, k) => `<button class="opt" data-act="pick" data-k="${k}"><span>${esc(f.food)} <small class="muted">${esc(f.qty || '')}${f.src === 'plan' ? ' · plan' : f.src === 'mio' ? ' · mío' : ''}</small></span><b>${r0(f.kcal)}</b></button>`).join('')
+    + (n && !exact ? `<button class="opt new" data-act="new-food"><span>➕ Agregar «${esc(q.trim())}» como alimento nuevo</span></button>` : '');
   renderResults.list = res;
-  if (n && !res.length) { const f = $('#logform'); if (f) { f.food.value = q; f.category.value = guessCategory(q); } }
 }
 
 function updateLogTotal() {
@@ -384,8 +402,10 @@ function submitLog(f) {
   if (!food || !(kcal >= 0)) return toast('Escribe el alimento y sus calorías');
   const meal = f.meal.value || null;
   const qty = f.qty.value.trim();
+  const [hh, mm] = (f.elements.time?.value || hhmm(nowMin())).split(':').map(Number);
+  const at = parseYmd(ui.date); at.setHours(hh || 0, mm || 0, 0, 0);
   logEntry(p, ui.date, {
-    meal, food, qty: mult === 1 ? qty : `${mult}× ${qty || 'porción'}`, kcal: kcal * mult,
+    at: at.toISOString(), meal, food, qty: mult === 1 ? qty : `${mult}× ${qty || 'porción'}`, kcal: kcal * mult,
     protein: num(f.protein.value) * mult, category: f.category.value, source: 'extra',
   });
   if (f.saveMine.checked && !state.custom.some((c) => norm(c.food) === norm(food) && norm(c.qty) === norm(qty))) {
@@ -529,8 +549,21 @@ const actions = {
     const form = $('#logform');
     form.food.value = f.food; form.qty.value = f.qty || ''; form.kcal.value = r0(f.kcal);
     form.protein.value = f.protein || 0; form.category.value = f.category || 'otro';
-    updateLogTotal();
+    form.saveMine.checked = false;
+    showLogForm('¿Cuánto comiste?');
     form.mult.focus();
+  },
+  'new-food': () => {
+    const q = $('#q').value.trim();
+    const form = $('#logform');
+    form.food.value = q; form.qty.value = ''; form.kcal.value = ''; form.protein.value = 0;
+    form.category.value = guessCategory(q);
+    form.saveMine.checked = true;
+    showLogForm('Alimento nuevo: ¿cuántas calorías tiene una porción?');
+    form.kcal.focus();
+  },
+  'log-back': () => {
+    $('#logform').hidden = true; $('#q').hidden = false; $('#results').hidden = false; $('#q').focus();
   },
   'ci-plan': (el) => {
     const v = dayView(P(), ui.date);
@@ -604,6 +637,11 @@ document.addEventListener('click', (ev) => {
 
 document.addEventListener('input', (ev) => {
   if (ev.target.dataset.input === 'search') renderResults(ev.target.value);
+  if (ev.target.dataset.input === 'logmeal') ui.logMealManual = true;
+  if (ev.target.dataset.input === 'logtime' && !ui.logMealManual && ev.target.value) {
+    const sel = $('#logform')?.meal;
+    if (sel) sel.value = mealForTime(dayView(P(), ui.date).meals, hmToMin(ev.target.value));
+  }
   if (ev.target.form?.id === 'logform') updateLogTotal();
 });
 
