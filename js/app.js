@@ -325,11 +325,13 @@ async function doSync(interactive) {
   try {
     const r = await G.syncAll();
     if (r.drive === 'descargado' || r.drive === 'combinado') { scheduleToday(); }
+    if (r.cal?.pending) { clearTimeout(syncTimer); syncTimer = setTimeout(() => doSync(false), 20000); }
     render();
     if (interactive || r.drive === 'descargado' || r.drive === 'combinado') {
       const parts = [];
       if (r.drive) parts.push(`Drive: ${r.drive}`);
-      if (r.cal) parts.push(`Calendar: ${r.cal.up} evento(s) actualizados${r.cal.del ? `, ${r.cal.del} quitados` : ''}`);
+      if (r.cal) parts.push(`Calendar: ${r.cal.up} evento(s) listos${r.cal.del ? `, ${r.cal.del} quitados` : ''}${r.cal.pending ? `, faltan ${r.cal.pending} (sigo en un momento)` : ''}`);
+      if (r.calError) parts.push(r.calError);
       toast(parts.join(' · ') || 'Sincronizado ✓');
     }
   } catch (e) {

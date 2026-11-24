@@ -61,17 +61,36 @@ export function handleAuthRedirect() {
 class AuthError extends Error {}
 export const isAuthError = (e) => e instanceof AuthError;
 
-async function api(url, opts = {}) {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const RETRY_REASONS = ['rateLimitExceeded', 'userRateLimitExceeded', 'quotaExceeded', 'backendError'];
+
+async function api(url, opts = {}, attempt = 0) {
   if (!hasToken()) throw new AuthError('Hace falta volver a conectar con Google.');
   const r = await fetch(url, { ...opts, headers: { Authorization: `Bearer ${g.token}`, ...(opts.headers || {}) } });
   if (r.status === 401) { g.token = null; saveG(); throw new AuthError('La sesión de Google expiró.'); }
   if (!r.ok) {
-    const err = new Error(`Google respondió ${r.status}`);
+    let detail = {};
+    try { detail = (await r.json()).error || {}; } catch {}
+    const reason = detail.errors?.[0]?.reason || detail.status || '';
+    const limited = r.status === 429 || r.status >= 500 || (r.status === 403 && RETRY_REASONS.includes(reason));
+    if (limited && attempt < 5) {
+      await sleep(1000 * 2 ** attempt + Math.random() * 500); // 1s, 2s, 4s, 8s, 16s
+      return api(url, opts, attempt + 1);
+    }
+    const err = new Error(friendly(r.status, reason, detail.message));
     err.status = r.status;
-    try { err.message += ': ' + ((await r.json()).error?.message || ''); } catch {}
+    err.reason = reason;
+    err.limited = limited;
     throw err;
   }
   return r.status === 204 ? null : r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
+}
+
+function friendly(status, reason, msg) {
+  if (status === 429 || /RateLimit|quota/i.test(reason)) return 'Google pidió ir más despacio; lo que faltó se completa en la próxima sincronización.';
+  if (reason === 'accessNotConfigured' || /has not been used|is disabled/i.test(msg || '')) return 'La API de Google no está habilitada en el proyecto (Drive o Calendar).';
+  if (reason === 'insufficientPermissions' || /insufficient/i.test(msg || '')) return 'Faltan permisos: toca “Volver a conectar” y marca Drive y Calendar.';
+  return `Google respondió ${status}${msg ? ': ' + msg : ''}`;
 }
 
 export async function fetchEmail() {
@@ -203,41 +222,51 @@ function desiredEvents() {
 
 const CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
 
-async function upsert(id, body) {
-  try { await api(`${CAL}/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
-  catch (e) {
-    if (e.status !== 404) throw e;
-    try { await api(CAL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...body }) }); }
-    catch (e2) { if (e2.status !== 409) throw e2; await api(`${CAL}/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
+const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+/** Evento nuevo: POST (si ya existía, PUT). Evento conocido: PUT (si se borró, POST). */
+async function upsert(id, body, known) {
+  if (known) {
+    try { return await api(`${CAL}/${id}`, json('PUT', body)); }
+    catch (e) { if (e.status !== 404) throw e; }
   }
+  try { return await api(CAL, json('POST', { id, ...body })); }
+  catch (e) { if (e.status !== 409) throw e; return api(`${CAL}/${id}`, json('PUT', body)); }
 }
 async function remove(id) {
   try { await api(`${CAL}/${id}`, { method: 'DELETE' }); } catch (e) { if (![404, 410].includes(e.status)) throw e; }
 }
-async function pool(tasks, n = 4) {
+/** Ejecuta tareas con pocas en paralelo y una pausa corta entre cada una. */
+async function pool(tasks, n = 2, gap = 150) {
   let i = 0;
-  await Promise.all([...Array(Math.min(n, tasks.length))].map(async () => { while (i < tasks.length) await tasks[i++](); }));
+  await Promise.all([...Array(Math.min(n, tasks.length))].map(async () => {
+    while (i < tasks.length) { await tasks[i++](); await sleep(gap); }
+  }));
 }
 
-/** Crea/actualiza solo los eventos que cambiaron y borra los que ya no van. */
+const MAX_WRITES = 60; // por sincronización; el resto sigue en la siguiente
+
+/** Crea/actualiza solo los eventos que cambiaron y borra los que ya no van. Primero los más cercanos. */
 export async function syncCalendar() {
   const want = desiredEvents();
   const today = ymd();
   const now = Date.now();
-  const tasks = [];
+  const writes = [];
   let up = 0, del = 0;
-  for (const [id, ev] of Object.entries(want)) {
+  for (const [id, ev] of Object.entries(want).sort((a, b) => a[1].start - b[1].start)) {
     const h = fnv(JSON.stringify(ev.body), 7);
     if (g.events[id]?.h === h) continue;
     if (ev.start.getTime() < now - 3600000) continue; // no tocar eventos ya pasados
-    tasks.push(async () => { await upsert(id, ev.body); g.events[id] = { h, d: ev.d, p: ev.p }; up++; });
+    const known = !!g.events[id];
+    writes.push(async () => { await upsert(id, ev.body, known); g.events[id] = { h, d: ev.d, p: ev.p }; up++; });
   }
   for (const [id, meta] of Object.entries(g.events)) {
     if (meta.d < addDays(today, -1)) { delete g.events[id]; continue; }
-    if (!want[id] && meta.d >= today) tasks.push(async () => { await remove(id); delete g.events[id]; del++; });
+    if (!want[id] && meta.d >= today) writes.push(async () => { await remove(id); delete g.events[id]; del++; });
   }
-  try { await pool(tasks); } finally { saveG(); }
-  return { up, del };
+  const batch = writes.slice(0, MAX_WRITES);
+  try { await pool(batch); } finally { saveG(); }
+  return { up, del, pending: writes.length - batch.length };
 }
 
 /** Borra de Calendar los eventos futuros creados por Bocado en este teléfono. */
@@ -256,9 +285,12 @@ export function syncAll() {
     const res = {};
     try {
       if (g.drive && g.canDrive) res.drive = await syncDrive();
-      if (g.calendar && g.canCal) res.cal = await syncCalendar();
-      g.lastSyncAt = Date.now();
       g.lastError = null;
+      if (g.calendar && g.canCal) {
+        try { res.cal = await syncCalendar(); }
+        catch (e) { if (e instanceof AuthError) throw e; res.calError = e.message; g.lastError = 'Calendar: ' + e.message; }
+      }
+      g.lastSyncAt = Date.now();
       return res;
     } catch (e) {
       g.lastError = e.message;
