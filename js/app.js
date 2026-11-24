@@ -1,5 +1,6 @@
 import { $, $$, esc, ymd, addDays, parseYmd, fmtDate, nowMin, hmToMin, num, norm, r0, sum, download } from './util.js';
-import { state, save, activeProfile, addProfile, getDay, replaceState } from './store.js';
+import { state, save, activeProfile, addProfile, getDay, replaceState, onSave } from './store.js';
+import * as G from './google.js';
 import { FOODS, CATEGORIES, guessCategory } from './foods.js';
 import { PROMPT, EXAMPLE, parsePlanText, normalizeImport, planFoods, planDayFor } from './plan.js';
 import { dayView, markEaten, unmark, skipItem, logEntry, deleteEntry, setMod, swapCandidates, propose, applyProposal, spreadExcess, rejectPref, targetFor, TOLERANCE } from './engine.js';
@@ -77,6 +78,10 @@ function viewHoy() {
     </section>`;
   } else if (day.adjust < 0 && d >= today) {
     h += `<p class="note">Meta reducida ${-day.adjust} kcal para compensar un día anterior.</p>`;
+  }
+
+  if (G.needsSync() && d === today) {
+    h += `<button class="card sync" data-act="g-sync">☁ <b>Sincronizar con Google</b><span class="muted small"> · respaldo y eventos de los próximos días</span></button>`;
   }
 
   // Preguntas "¿qué comiste?"
@@ -264,14 +269,80 @@ function viewProfile() {
     <button class="btn block" data-act="ics">📅 Descargar recordatorios (.ics, 14 días)</button>
   </section>
 
+  <h2 class="h">Google</h2>
+  ${viewGoogle()}
+
   <h2 class="h">Respaldo</h2>
   <section class="card">
-    <p class="muted small">Tus datos viven solo en este teléfono. Haz un respaldo de vez en cuando.</p>
+    <p class="muted small">${G.g.connected && G.g.drive ? 'Además del respaldo en Google Drive, puedes guardar una copia como archivo.' : 'Tus datos viven solo en este teléfono. Haz un respaldo de vez en cuando o conecta Google Drive.'}</p>
     <div class="row wrap"><button class="btn" data-act="backup">Exportar respaldo</button>
     <label class="btn">Importar respaldo<input type="file" accept=".json,application/json" data-change="restore" hidden></label></div>
   </section>
   <p class="muted small center">Bocado · las calorías son estimaciones. Consulta a un profesional de la salud para metas personalizadas.</p>`;
 }
+
+function ago(t) {
+  if (!t) return 'nunca';
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? 'hace un momento' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} día(s)`;
+}
+
+function viewGoogle() {
+  const g = G.g;
+  if (!g.connected) {
+    return `<section class="card">
+      <p><b>Conecta tu cuenta de Google</b> para:</p>
+      <ul class="steps small"><li><b>Drive:</b> respaldo automático y los mismos datos en otros dispositivos con tu cuenta.</li>
+      <li><b>Calendar:</b> cada comida como evento con aviso, aunque la app esté cerrada.</li></ul>
+      <p class="muted small">Cada quien conecta su propia cuenta. Bocado solo ve su carpeta oculta en Drive (no tus archivos) y solo crea sus propios eventos.</p>
+      <button class="btn primary block" data-act="g-connect">Conectar con Google</button>
+    </section>`;
+  }
+  const chk = (key, label, extra = '') => `<label class="check"><input type="checkbox" data-change="g-opt" data-key="${key}" ${g[key] ? 'checked' : ''} ${extra}> ${label}</label>`;
+  const calIds = new Set(g.calProfiles || [state.activeId]);
+  return `<section class="card">
+    <p>Conectado${g.email ? ` como <b>${esc(g.email)}</b>` : ''}</p>
+    ${chk('drive', 'Respaldo y sincronización en Google Drive', g.canDrive ? '' : 'disabled')}
+    ${chk('calendar', 'Comidas como eventos en Google Calendar', g.canCal ? '' : 'disabled')}
+    ${g.calendar && state.profiles.length > 1 ? `<p class="lbl">Eventos de:</p>${state.profiles.map((x) => `<label class="check"><input type="checkbox" data-change="g-calprof" data-id="${x.id}" ${calIds.has(x.id) ? 'checked' : ''}> ${esc(x.name)}</label>`).join('')}` : ''}
+    ${g.calendar ? chk('ask', 'Agregar evento “¿Qué comiste?” después de cada comida') : ''}
+    ${!g.canDrive || !g.canCal ? '<p class="note">No diste todos los permisos. Toca “Volver a conectar” y marca las casillas de Drive y Calendar.</p>' : ''}
+    <p class="muted small">Última sincronización: ${ago(g.lastSyncAt)}${g.lastError ? ` · <span class="neg">${esc(g.lastError)}</span>` : ''}</p>
+    <button class="btn primary block" data-act="g-sync">☁ Sincronizar ahora</button>
+    <div class="row wrap">
+      <button class="btn" data-act="g-connect">Volver a conectar</button>
+      ${Object.keys(g.events || {}).length ? '<button class="btn ghost" data-act="g-clear">Quitar eventos</button>' : ''}
+      <button class="btn ghost" data-act="g-disconnect">Desconectar</button>
+    </div>
+  </section>`;
+}
+
+let syncTimer = null;
+async function doSync(interactive) {
+  if (!G.g.connected) return;
+  if (!G.hasToken()) { if (interactive) G.startAuth('sync'); return; }
+  if (interactive) toast('Sincronizando con Google…');
+  try {
+    const r = await G.syncAll();
+    if (r.drive === 'descargado' || r.drive === 'combinado') { scheduleToday(); }
+    render();
+    if (interactive || r.drive === 'descargado' || r.drive === 'combinado') {
+      const parts = [];
+      if (r.drive) parts.push(`Drive: ${r.drive}`);
+      if (r.cal) parts.push(`Calendar: ${r.cal.up} evento(s) actualizados${r.cal.del ? `, ${r.cal.del} quitados` : ''}`);
+      toast(parts.join(' · ') || 'Sincronizado ✓');
+    }
+  } catch (e) {
+    render();
+    if (G.isAuthError(e)) { if (interactive) G.startAuth('sync'); }
+    else if (interactive) toast('No se pudo sincronizar: ' + e.message);
+  }
+}
+onSave(() => {
+  if (!G.g.connected || !G.hasToken()) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => doSync(false), 6000);
+});
 
 // ---------------- sheets ----------------
 function findItem(id) {
@@ -624,6 +695,17 @@ const actions = {
     download(`recordatorios-${norm(p.name).replace(/\W+/g, '-')}.ics`, buildICS(p), 'text/calendar');
     toast('Abre el archivo para agregarlo a tu calendario');
   },
+  'g-connect': () => G.startAuth('sync'),
+  'g-sync': () => doSync(true),
+  'g-disconnect': async () => {
+    if (!confirm('¿Desconectar Google? Tus datos en este teléfono no se borran; los eventos ya creados se quedan en tu calendario.')) return;
+    await G.disconnect(); render(); toast('Google desconectado');
+  },
+  'g-clear': async () => {
+    if (!G.hasToken()) return G.startAuth('clear');
+    try { const n = await G.clearCalendar(); toast(`${n} evento(s) quitados de tu calendario`); G.g.calendar = false; G.saveG(); render(); }
+    catch (e) { toast('No se pudo: ' + e.message); }
+  },
   backup: () => download(`bocado-respaldo-${ymd()}.json`, JSON.stringify(state)),
 };
 
@@ -657,6 +739,12 @@ document.addEventListener('change', async (ev) => {
   if (ch === 'pname' && prof) prof.name = el.value.trim() || prof.name;
   if (ch === 'ptarget' && prof) prof.target = Math.max(800, r0(num(el.value))) || prof.target;
   if (ch === 'pfloor' && prof) prof.floor = Math.max(800, r0(num(el.value))) || prof.floor;
+  if (ch === 'g-opt') { G.g[el.dataset.key] = el.checked; G.saveG(); render(); return doSync(false); }
+  if (ch === 'g-calprof') {
+    const ids = new Set(G.g.calProfiles || [state.activeId]);
+    el.checked ? ids.add(el.dataset.id) : ids.delete(el.dataset.id);
+    G.g.calProfiles = [...ids]; G.saveG(); render(); return doSync(false);
+  }
   if (ch === 'askDelay') { state.settings.askDelay = Number(el.value); scheduleToday(); }
   if (ch === 'plan-start') { P().planStart = el.value || ymd(); scheduleToday(); }
   if (ch === 'planfile' && el.files[0]) { const t = await el.files[0].text(); $('#plantext').value = t; showPreview(t); return; }
@@ -681,10 +769,20 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------------- inicio ----------------
+const auth = G.handleAuthRedirect();
 const initialTab = location.hash.slice(1);
 if (['hoy', 'calendario', 'diario', 'plan', 'perfil'].includes(initialTab)) ui.tab = initialTab;
 render();
 scheduleToday();
+if (auth?.error) toast(auth.error);
+else if (auth) {
+  (async () => {
+    await G.fetchEmail();
+    if (auth.after === 'clear') { await actions['g-clear'](); return; }
+    toast('Google conectado ✓ Sincronizando…');
+    await doSync(true);
+  })();
+} else if (G.g.connected && G.hasToken()) doSync(false);
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 navigator.storage?.persist?.().catch(() => {});
-window.__bocado = { state, ui, render };
+window.__bocado = { state, ui, render, G };

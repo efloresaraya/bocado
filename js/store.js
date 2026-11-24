@@ -29,15 +29,25 @@ function load() {
 
 export const state = load();
 
-export function save() {
+const listeners = [];
+export const onSave = (f) => listeners.push(f);
+
+function persist() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { console.warn('No se pudo guardar', e); }
 }
 
-export function replaceState(obj) {
+export function save() {
+  state.updatedAt = Date.now();
+  persist();
+  for (const f of listeners) try { f(); } catch {}
+}
+
+/** keepStamp: conserva updatedAt del objeto (al bajar datos de Drive). */
+export function replaceState(obj, keepStamp = false) {
   if (!obj || !Array.isArray(obj.profiles) || !obj.profiles.length) throw new Error('Respaldo inválido');
   for (const k of Object.keys(state)) delete state[k];
   Object.assign(state, blank(), obj);
-  save();
+  if (keepStamp) persist(); else save();
 }
 
 export const activeProfile = () => state.profiles.find((p) => p.id === state.activeId) || state.profiles[0];
