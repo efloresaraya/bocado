@@ -1,6 +1,7 @@
 import { $, $$, esc, ymd, addDays, parseYmd, fmtDate, nowMin, hmToMin, num, norm, r0, sum, download } from './util.js';
 import { state, save, activeProfile, addProfile, getDay, replaceState, onSave } from './store.js';
 import * as G from './google.js';
+import * as WT from './weight.js';
 import { FOODS, CATEGORIES, guessCategory } from './foods.js';
 import { PROMPT, EXAMPLE, parsePlanText, normalizeImport, planFoods, planDayFor } from './plan.js';
 import { dayView, markEaten, unmark, skipItem, logEntry, deleteEntry, setMod, swapCandidates, propose, applyProposal, spreadExcess, rejectPref, targetFor, TOLERANCE } from './engine.js';
@@ -38,12 +39,19 @@ function bar(value, target) {
 }
 
 // ---------------- render ----------------
+function avatar(p, cls = '') {
+  return p.photo
+    ? `<img class="av ${cls}" src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">`
+    : `<span class="av ini ${cls}" aria-hidden="true">${esc((p.name || '?').trim().charAt(0).toUpperCase())}</span>`;
+}
+
 function render() {
   const p = P();
-  $('#who').textContent = p.name;
+  $('#who').innerHTML = `${avatar(p)}<span>${esc(p.name)}</span>`;
   $$('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === ui.tab));
   const views = { hoy: viewHoy, calendario: viewCalendar, diario: viewDiary, plan: viewPlan, perfil: viewProfile };
   $('#main').innerHTML = (views[ui.tab] || viewHoy)();
+  WT.bindChart($('#main'));
   history.replaceState(null, '', '#' + ui.tab);
 }
 
@@ -80,6 +88,10 @@ function viewHoy() {
     h += `<p class="note">Meta reducida ${-day.adjust} kcal para compensar un día anterior.</p>`;
   }
 
+  if (d === today && WT.needsWeighIn(p)) {
+    h += `<section class="card ask"><p><b>¿Cuánto pesas hoy?</b> <span class="muted small">Pésate en ayunas, una vez por semana basta.</span></p>
+      <div class="row"><button class="btn primary" data-act="w-add">Registrar peso</button><button class="btn ghost" data-act="w-snooze">Ahora no</button></div></section>`;
+  }
   if (G.needsSync() && d === today) {
     h += `<button class="card sync" data-act="g-sync">☁ <b>Sincronizar con Google</b><span class="muted small"> · respaldo y eventos de los próximos días</span></button>`;
   }
@@ -186,12 +198,22 @@ function viewCalendar() {
   <button class="btn block" data-act="ics">📅 Agregar recordatorios al calendario del teléfono</button>`;
 }
 
+function viewWeight(p) {
+  return `<h2 class="h">Peso</h2>
+  <section class="card summary">
+    ${WT.summaryHtml(p)}
+    ${WT.chart(p)}
+    <div class="row wrap"><button class="btn primary grow" data-act="w-add">+ Registrar peso</button><button class="btn" data-act="w-goal">Meta y estatura</button></div>
+    ${WT.tableHtml(p)}
+  </section>`;
+}
+
 function viewDiary() {
   const p = P();
   const L = state.logs[p.id] || {};
   const dates = Object.keys(L).filter((d) => L[d].entries.length).sort().reverse().slice(0, 60);
-  if (!dates.length) return `<section class="card empty"><p><b>Tu diario está vacío.</b></p><p class="muted">Marca lo que comes en "Hoy" y aparecerá aquí.</p></section>`;
-  return `<h2 class="h">Diario de ${esc(p.name)}</h2>` + dates.map((d) => {
+  if (!dates.length) return viewWeight(p) + `<h2 class="h">Comidas</h2><section class="card empty"><p><b>Tu diario está vacío.</b></p><p class="muted">Marca lo que comes en "Hoy" y aparecerá aquí.</p></section>`;
+  return viewWeight(p) + `<h2 class="h">Comidas de ${esc(p.name)}</h2>` + dates.map((d) => {
     const day = L[d];
     const total = r0(sum(day.entries, (e) => e.kcal));
     const tgt = targetFor(p, d);
@@ -247,12 +269,13 @@ function viewProfile() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   return `<h2 class="h">Personas</h2>
   ${state.profiles.map((x) => `<section class="card ${x.id === p.id ? 'sel' : ''}">
-    <div class="row between"><input class="name" data-change="pname" data-id="${x.id}" value="${esc(x.name)}" aria-label="Nombre">
+    <div class="row between">${avatar(x, 'lg')}<input class="name grow" data-change="pname" data-id="${x.id}" value="${esc(x.name)}" aria-label="Nombre">
       ${x.id === p.id ? '<span class="tag">activa</span>' : `<button class="btn sm" data-act="use-profile" data-id="${x.id}">Usar</button>`}</div>
     <div class="row">
       <label class="field">Meta kcal <input type="number" inputmode="numeric" data-change="ptarget" data-id="${x.id}" value="${x.target || ''}"></label>
       <label class="field">Mínimo diario <input type="number" inputmode="numeric" data-change="pfloor" data-id="${x.id}" value="${x.floor || ''}"></label>
     </div>
+    ${x.googleEmail ? `<p class="muted small">Cuenta de Google: ${esc(x.googleEmail)}</p>` : ''}
     ${state.profiles.length > 1 ? `<button class="link danger" data-act="del-profile" data-id="${x.id}">Eliminar persona</button>` : ''}
   </section>`).join('')}
   <button class="btn block" data-act="add-profile">+ Agregar persona</button>
@@ -301,7 +324,9 @@ function viewGoogle() {
   const chk = (key, label, extra = '') => `<label class="check"><input type="checkbox" data-change="g-opt" data-key="${key}" ${g[key] ? 'checked' : ''} ${extra}> ${label}</label>`;
   const calIds = new Set(g.calProfiles || [state.activeId]);
   return `<section class="card">
-    <p>Conectado${g.email ? ` como <b>${esc(g.email)}</b>` : ''}</p>
+    <div class="row">${g.picture ? `<img class="av lg" src="${esc(g.picture)}" alt="" referrerpolicy="no-referrer">` : ''}<p class="grow">Conectado${g.name ? ` como <b>${esc(g.name)}</b>` : ''}${g.email ? `<br><span class="muted small">${esc(g.email)}</span>` : ''}</p></div>
+    ${!g.name ? '<p class="note">Toca “Volver a conectar” para traer tu nombre y foto de Google.</p>' : ''}
+    ${state.profiles.length > 1 ? `<label class="field">Esta cuenta es de <select data-change="g-owner">${state.profiles.map((x) => `<option value="${x.id}" ${x.id === g.profileId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
     ${chk('drive', 'Respaldo y sincronización en Google Drive', g.canDrive ? '' : 'disabled')}
     ${chk('calendar', 'Comidas como eventos en Google Calendar', g.canCal ? '' : 'disabled')}
     ${g.calendar && state.profiles.length > 1 ? `<p class="lbl">Eventos de:</p>${state.profiles.map((x) => `<label class="check"><input type="checkbox" data-change="g-calprof" data-id="${x.id}" ${calIds.has(x.id) ? 'checked' : ''}> ${esc(x.name)}</label>`).join('')}` : ''}
@@ -317,12 +342,40 @@ function viewGoogle() {
   </section>`;
 }
 
+function sheetWeight() {
+  const p = P();
+  const last = WT.weights(p).slice(-1)[0];
+  openSheet(`<h3>Registrar peso</h3>
+  <form id="wform" class="form">
+    <div class="row">
+      <label class="field">Peso (kg) <input name="kg" type="number" step="0.1" min="25" max="350" inputmode="decimal" required value="${last ? last.kg : ''}"></label>
+      <label class="field">Fecha <input name="d" type="date" required value="${ymd()}" max="${ymd()}"></label>
+    </div>
+    <button class="btn primary block" type="submit">Guardar</button>
+  </form>`);
+  setTimeout(() => { const i = $('#wform').kg; i.focus(); i.select(); }, 250);
+}
+
+function sheetGoal() {
+  const p = P();
+  openSheet(`<h3>Meta y estatura</h3>
+  <form id="gform" class="form">
+    <div class="row">
+      <label class="field">Peso meta (kg) <input name="goal" type="number" step="0.1" min="25" max="350" inputmode="decimal" value="${p.goalKg || ''}"></label>
+      <label class="field">Estatura (cm) <input name="h" type="number" step="1" min="100" max="230" inputmode="numeric" value="${p.heightCm || ''}"></label>
+    </div>
+    <p class="muted small">La estatura solo se usa para calcular el IMC.</p>
+    <button class="btn primary block" type="submit">Guardar</button>
+  </form>`);
+}
+
 let syncTimer = null;
 async function doSync(interactive) {
   if (!G.g.connected) return;
   if (!G.hasToken()) { if (interactive) G.startAuth('sync'); return; }
   if (interactive) toast('Sincronizando con Google…');
   try {
+    if (!G.g.name && await G.fetchProfile()) save();
     const r = await G.syncAll();
     if (r.drive === 'descargado' || r.drive === 'combinado') { scheduleToday(); }
     if (r.cal?.pending) { clearTimeout(syncTimer); syncTimer = setTimeout(() => doSync(false), 20000); }
@@ -446,16 +499,38 @@ function showLogForm(title) {
   updateLogTotal();
 }
 
+// Base de productos chilenos (Open Food Facts): se descarga la primera vez que se busca.
+const STORE_NAMES = { jumbo: 'Jumbo', 'santa-isabel': 'Santa Isabel', lider: 'Líder', unimarc: 'Unimarc' };
+const SELLOS = { calorias: 'CALORÍAS', azucares: 'AZÚCARES', 'grasas saturadas': 'GRASAS SATURADAS', sodio: 'SODIO' };
+let CL = null, clLoading = null;
+function loadCL() {
+  if (CL || clLoading) return;
+  clLoading = fetch('data/alimentos-cl.json').then((r) => r.json()).then((d) => {
+    CL = d.productos.map((x) => {
+      const per = x.por || 100;
+      return {
+        food: x.n, brand: x.b, qty: x.por ? (x.pt || `${x.por} ${x.liq ? 'ml' : 'g'}`) : `100 ${x.liq ? 'ml' : 'g'}`,
+        kcal: Math.round((x.k * per) / 100), protein: x.p != null ? Math.round(x.p * per) / 100 : 0,
+        category: x.cat || 'otro', src: 'cl', stores: x.s || [], sellos: x.sel || [], _k: norm(`${x.n} ${x.b || ''}`),
+      };
+    });
+    renderResults($('#q')?.value || '');
+  }).catch(() => { clLoading = null; });
+}
+
 function renderResults(q) {
   const box = $('#results');
   if (!box) return;
   const n = norm(q);
   const list = allFoods();
-  const res = n ? list.filter((f) => f._k.includes(n) || n.split(' ').every((w) => f._k.includes(w))).slice(0, 25)
-    : list.filter((f) => f.src !== 'base').slice(0, 8);
+  const match = (f) => f._k.includes(n) || n.split(' ').every((w) => f._k.includes(w));
+  if (n.length >= 2) loadCL();
+  let res = n ? list.filter(match).slice(0, 20) : list.filter((f) => f.src !== 'base').slice(0, 8);
+  if (n.length >= 2 && CL) res = res.concat(CL.filter(match).slice(0, 25));
   const exact = res.some((f) => f._k === n);
   box.innerHTML = (n && !res.length ? `<p class="muted small">No encontré «${esc(q.trim())}» en tus alimentos.</p>` : '')
-    + res.map((f, k) => `<button class="opt" data-act="pick" data-k="${k}"><span>${esc(f.food)} <small class="muted">${esc(f.qty || '')}${f.src === 'plan' ? ' · plan' : f.src === 'mio' ? ' · mío' : ''}</small></span><b>${r0(f.kcal)}</b></button>`).join('')
+    + res.map((f, k) => `<button class="opt" data-act="pick" data-k="${k}"><span>${esc(f.food)} <small class="muted">${f.brand ? esc(f.brand) + ' · ' : ''}${esc(f.qty || '')}${f.src === 'plan' ? ' · plan' : f.src === 'mio' ? ' · mío' : ''}${f.stores?.length ? ' · ' + f.stores.map((x) => STORE_NAMES[x]).join(', ') : ''}</small>${f.sellos?.length ? `<span class="sellos">${f.sellos.map((x) => `<i>ALTO EN ${esc(SELLOS[x] || x.toUpperCase())}</i>`).join('')}</span>` : ''}</span><b>${r0(f.kcal)}</b></button>`).join('')
+    + (n.length >= 2 && !CL ? '<p class="muted small">Buscando también en productos de supermercados chilenos…</p>' : '')
     + (n && !exact ? `<button class="opt new" data-act="new-food"><span>➕ Agregar «${esc(q.trim())}» como alimento nuevo</span></button>` : '');
   renderResults.list = res;
 }
@@ -620,7 +695,7 @@ const actions = {
   pick: (el) => {
     const f = renderResults.list[Number(el.dataset.k)];
     const form = $('#logform');
-    form.food.value = f.food; form.qty.value = f.qty || ''; form.kcal.value = r0(f.kcal);
+    form.food.value = f.brand ? `${f.food} (${f.brand})` : f.food; form.qty.value = f.qty || ''; form.kcal.value = r0(f.kcal);
     form.protein.value = f.protein || 0; form.category.value = f.category || 'otro';
     form.saveMine.checked = false;
     showLogForm('¿Cuánto comiste?');
@@ -697,6 +772,10 @@ const actions = {
     download(`recordatorios-${norm(p.name).replace(/\W+/g, '-')}.ics`, buildICS(p), 'text/calendar');
     toast('Abre el archivo para agregarlo a tu calendario');
   },
+  'w-add': sheetWeight,
+  'w-goal': sheetGoal,
+  'w-del': (el) => { WT.removeWeight(P(), el.dataset.d); render(); },
+  'w-snooze': () => { P().weightSnooze = addDays(ymd(), 3); save(); render(); },
   'g-connect': () => G.startAuth('sync'),
   'g-sync': () => doSync(true),
   'g-disconnect': async () => {
@@ -731,6 +810,21 @@ document.addEventListener('input', (ev) => {
 
 document.addEventListener('submit', (ev) => {
   if (ev.target.id === 'logform') { ev.preventDefault(); submitLog(ev.target); }
+  if (ev.target.id === 'wform') {
+    ev.preventDefault();
+    const f = ev.target, kg = num(f.kg.value);
+    if (!(kg >= 25 && kg <= 350)) return toast('Escribe un peso válido en kg');
+    WT.addWeight(P(), f.d.value || ymd(), kg);
+    closeSheet(); render();
+    const st = WT.stats(P());
+    toast(st?.ch7 != null ? `Guardado ✓ · promedio ${st.avg} kg (${st.ch7 > 0 ? '+' : ''}${st.ch7} en 7 días)` : 'Peso guardado ✓');
+  }
+  if (ev.target.id === 'gform') {
+    ev.preventDefault();
+    const f = ev.target, p = P();
+    p.goalKg = num(f.goal.value) || null; p.heightCm = num(f.h.value) || null;
+    save(); closeSheet(); render();
+  }
 });
 
 document.addEventListener('change', async (ev) => {
@@ -741,6 +835,7 @@ document.addEventListener('change', async (ev) => {
   if (ch === 'pname' && prof) prof.name = el.value.trim() || prof.name;
   if (ch === 'ptarget' && prof) prof.target = Math.max(800, r0(num(el.value))) || prof.target;
   if (ch === 'pfloor' && prof) prof.floor = Math.max(800, r0(num(el.value))) || prof.floor;
+  if (ch === 'g-owner') { G.g.profileId = el.value; G.saveG(); if (G.hasToken()) await G.fetchProfile(); save(); render(); return; }
   if (ch === 'g-opt') { G.g[el.dataset.key] = el.checked; G.saveG(); render(); return doSync(false); }
   if (ch === 'g-calprof') {
     const ids = new Set(G.g.calProfiles || [state.activeId]);
@@ -779,7 +874,7 @@ scheduleToday();
 if (auth?.error) toast(auth.error);
 else if (auth) {
   (async () => {
-    await G.fetchEmail();
+    if (await G.fetchProfile()) { save(); render(); }
     if (auth.after === 'clear') { await actions['g-clear'](); return; }
     toast('Google conectado ✓ Sincronizando…');
     await doSync(true);

@@ -11,6 +11,17 @@ App web instalable (PWA) para Android e iPhone. Pesa ~130 KB, funciona sin inter
 - **Calendario** mensual (verde en meta, rojo excedido) y **Diario** con el historial.
 - **Recordatorios**: notificaciones de la app y archivo `.ics` para el calendario del teléfono (avisos a la hora de cada comida y "¿qué comiste?" después).
 - Varias personas en el mismo teléfono, o cada quien en el suyo. Respaldo/restauración en JSON.
+- **Google (opcional)**: nombre y foto de la cuenta, respaldo/sincronización en Google Drive (carpeta oculta de la app) y eventos de comidas en Google Calendar.
+- **Peso**: registro, promedio de 7 días, meta, IMC y gráfico (pestaña *Diario*).
+- **Productos chilenos**: el buscador incluye ~5.000 productos vendidos en Chile, con marca, porción, tiendas (Jumbo, Santa Isabel, Líder, Unimarc cuando se conoce) y sellos "ALTO EN" calculados.
+
+## Base de alimentos de Chile (`data/alimentos-cl.json`)
+Generada con `scripts/actualizar_alimentos.py` a partir de **Open Food Facts**, la base colaborativa y abierta de productos envasados. Se actualiza sola el día 1 de cada mes con GitHub Actions (`.github/workflows/alimentos.yml`) o manualmente desde la pestaña *Actions*.
+
+- No se extraen datos de los sitios de los supermercados: sus términos lo prohíben. La tienda aparece cuando la comunidad de Open Food Facts la registró, por eso solo una parte de los productos la tiene.
+- Los sellos "ALTO EN" se **calculan** con los límites de la Ley 20.606 a partir de la tabla nutricional; pueden diferir del envase.
+- Datos de Open Food Facts © sus colaboradores, bajo licencia [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). La base derivada `data/alimentos-cl.json` se publica bajo la misma licencia.
+- Si un producto no está o tiene datos malos, se puede agregar o corregir en la app de Open Food Facts escaneando el código de barras; aparecerá en la siguiente actualización.
 
 ## Probar en la Mac
 ```bash
@@ -34,6 +45,9 @@ Una web app no puede programar avisos con la app totalmente cerrada sin un servi
 - `js/engine.js` — lógica del día, opciones de ajuste y reparto de excesos.
 - `js/plan.js` — prompt para la IA e importador tolerante.
 - `js/foods.js` — base local de ~150 alimentos comunes.
+- `js/google.js` — conexión con Google (Drive y Calendar).
+- `js/weight.js` — seguimiento de peso y gráfico.
+- `scripts/actualizar_alimentos.py` — genera la base de productos chilenos.
 - `ejemplos/plan-ejemplo.json` — plan de muestra.
 
 Las calorías son estimaciones; para metas personalizadas consulta a un profesional de la salud.

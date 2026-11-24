@@ -7,7 +7,7 @@ import { ymd, addDays, parseYmd, pad, r0, norm, uid } from './util.js';
 export const CLIENT_ID = '998593010548-dqdm4a4t65rfl7g7k79obdo7e2r3871t.apps.googleusercontent.com';
 const SCOPE_DRIVE = 'https://www.googleapis.com/auth/drive.appdata';
 const SCOPE_CAL = 'https://www.googleapis.com/auth/calendar.events';
-const SCOPES = `${SCOPE_DRIVE} ${SCOPE_CAL} email`;
+const SCOPES = `${SCOPE_DRIVE} ${SCOPE_CAL} email profile`;
 const FILE = 'bocado-data.json';
 const DAYS = 14; // días de eventos hacia adelante
 const GKEY = 'bocado.google'; // datos de este dispositivo (no se suben a Drive)
@@ -53,7 +53,9 @@ export function handleAuthRedirect() {
   g.connected = true;
   g.canDrive = granted.includes(SCOPE_DRIVE);
   g.canCal = granted.includes(SCOPE_CAL);
+  g.canProfile = granted.includes('userinfo.profile') || granted.split(' ').includes('profile');
   if (!g.calProfiles) g.calProfiles = [state.activeId];
+  if (!g.profileId || !state.profiles.some((p) => p.id === g.profileId)) g.profileId = state.activeId;
   saveG();
   return { after, granted };
 }
@@ -93,9 +95,34 @@ function friendly(status, reason, msg) {
   return `Google respondió ${status}${msg ? ': ' + msg : ''}`;
 }
 
-export async function fetchEmail() {
-  try { const u = await api('https://www.googleapis.com/oauth2/v3/userinfo'); g.email = u.email; saveG(); } catch {}
+async function toDataUrl(url) {
+  try {
+    const r = await fetch(url, { referrerPolicy: 'no-referrer' });
+    if (!r.ok) return url;
+    const blob = await r.blob();
+    return await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(url); fr.readAsDataURL(blob); });
+  } catch { return url; } // si el navegador no deja leerla, se guarda el enlace
 }
+
+/** Trae nombre, correo y foto de la cuenta de Google y los pone en la persona vinculada. */
+export async function fetchProfile() {
+  try {
+    const u = await api('https://www.googleapis.com/oauth2/v3/userinfo');
+    g.email = u.email;
+    if (u.name) { g.name = u.name; g.givenName = u.given_name || u.name.split(' ')[0]; g.canProfile = true; }
+    if (u.picture) g.picture = u.picture.replace(/=s\d+(-c)?$/, '=s160-c');
+    saveG();
+    const p = state.profiles.find((x) => x.id === g.profileId);
+    if (p && (g.givenName || g.picture)) {
+      if (g.givenName) p.name = g.givenName;
+      if (g.picture && p.photoSrc !== g.picture) { p.photo = await toDataUrl(g.picture); p.photoSrc = g.picture; }
+      p.googleEmail = g.email;
+      return true;
+    }
+  } catch {}
+  return false;
+}
+export const fetchEmail = fetchProfile;
 
 // ---------------- Drive ----------------
 function mergeStates(a, b) {
@@ -305,6 +332,6 @@ export function syncAll() {
 
 export async function disconnect() {
   if (g.token) { try { await fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(g.token), { method: 'POST' }); } catch {} }
-  Object.assign(g, { token: null, exp: 0, connected: false, email: null, fileId: null, lastPushed: 0, lastRemote: 0, lastSyncAt: 0, canDrive: false, canCal: false });
+  Object.assign(g, { token: null, exp: 0, connected: false, email: null, name: null, givenName: null, picture: null, canProfile: false, fileId: null, lastPushed: 0, lastRemote: 0, lastSyncAt: 0, canDrive: false, canCal: false });
   saveG();
 }
