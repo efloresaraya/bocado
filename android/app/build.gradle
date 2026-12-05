@@ -1,0 +1,66 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Número de versión = número de compilación en GitHub Actions (cada APK nuevo se instala encima del anterior).
+def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+
+android {
+    namespace 'cl.bocado.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'cl.bocado.app'
+        minSdk 24
+        targetSdk 34
+        versionCode runNumber
+        versionName "1.0.${runNumber}"
+    }
+
+    // Llave fija (secreto del repo en GitHub, nunca en el código): así cada APK nuevo
+    // se instala encima del anterior sin borrar tus datos.
+    def ksPath = System.getenv('ANDROID_KEYSTORE_PATH')
+    def ksPass = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+    signingConfigs {
+        fixed {
+            if (ksPath && ksPass) {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias 'bocado'
+                keyPassword ksPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig (ksPath && ksPass) ? signingConfigs.fixed : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
+    sourceSets {
+        main {
+            assets.srcDirs = [layout.buildDirectory.dir('webassets').get().asFile]
+        }
+    }
+}
+
+// Copia la web de Bocado (la misma de GitHub Pages) dentro del APK.
+tasks.register('copyWeb', Copy) {
+    from(rootProject.projectDir.parentFile) {
+        include 'index.html', 'styles.css', 'manifest.webmanifest', 'sw.js', 'js/**', 'icons/**', 'data/**'
+    }
+    into layout.buildDirectory.dir('webassets/web')
+}
+preBuild.dependsOn 'copyWeb'

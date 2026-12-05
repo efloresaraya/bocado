@@ -1,7 +1,7 @@
 // Conexión con la cuenta de ChatGPT (la misma que usa Codex), sin API key.
 // Inicio de sesión con código de dispositivo y chat contra el servicio de Codex de ChatGPT.
 // Los tokens se guardan solo en este dispositivo (clave aparte: no van al respaldo ni a Drive).
-// Nota: el servicio de chat solo acepta páginas abiertas desde http://localhost (no 127.0.0.1 ni github.io).
+// Nota: el servicio de chat solo acepta páginas abiertas desde http://localhost con ciertos puertos (no 127.0.0.1 ni github.io).
 
 const ISSUER = 'https://auth.openai.com';
 const CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann'; // cliente público de Codex
@@ -16,7 +16,9 @@ export const cg = load();
 export function saveCg() { try { localStorage.setItem(KEY, JSON.stringify(cg)); } catch {} }
 
 export const isConnected = () => !!cg.refresh;
-export const originAllowed = () => location.hostname === 'localhost' || location.hostname.endsWith('.localhost');
+// ChatGPT solo acepta ciertos puertos de http://localhost (probado: 3000, 3002, 5000, 5001, 5173, 8000).
+const PORTS = ['3000', '3002', '5000', '5001', '5173', '8000'];
+export const originAllowed = () => location.protocol === 'http:' && location.hostname === 'localhost' && PORTS.includes(location.port);
 
 function jwtClaims(t) {
   try {

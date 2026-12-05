@@ -1,0 +1,66 @@
+name: App Android
+
+# Compila Bocado para Android y publica el APK en la versión "android-latest".
+on:
+  push:
+    branches: [main, android-app]
+    paths:
+      - "index.html"
+      - "styles.css"
+      - "manifest.webmanifest"
+      - "sw.js"
+      - "js/**"
+      - "icons/**"
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Preparar la llave de firma
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/bocado.keystore"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/bocado.keystore" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Faltan los secretos ANDROID_KEYSTORE_B64 y ANDROID_KEYSTORE_PASSWORD: el APK se firma con una llave temporal y cada versión nueva obligará a desinstalar la anterior (se borran los datos de la app)."
+          fi
+      - name: Compilar APK
+        run: gradle -p android assembleRelease --no-daemon --stacktrace
+      - name: Preparar archivo
+        run: cp android/app/build/outputs/apk/release/app-release.apk bocado.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bocado-apk
+          path: bocado.apk
+      - name: Publicar en GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android-latest --yes --cleanup-tag || true
+          gh release create android-latest bocado.apk \
+            --target "$GITHUB_SHA" --latest \
+            --title "Bocado para Android (compilación ${GITHUB_RUN_NUMBER})" \
+            --notes "Descarga bocado.apk desde el teléfono e instálalo. Rama: ${GITHUB_REF_NAME}, commit ${GITHUB_SHA::7}."

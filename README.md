@@ -19,7 +19,14 @@ App web instalable (PWA) para Android e iPhone. Pesa ~130 KB, funciona sin inter
 Conversa sobre lo que comes con tu cuenta de ChatGPT (la misma de Codex; **sin API key**).
 - **Conectar con ChatGPT** pide un código: ábrelo en `auth.openai.com/codex/device` y apruébalo. Antes, activa en ChatGPT → Configuración → Seguridad el *inicio de sesión con código de dispositivo*.
 - El chat lee tu registro, plan, metas y peso; si propone registrar o cambiar algo, aparece una tarjeta con **Aplicar / Descartar**.
-- **Solo funciona abriendo la app desde `http://localhost:5173`** (ChatGPT no acepta otras páginas, ni siquiera `127.0.0.1` o GitHub Pages). Para ver lo registrado en el teléfono, sincroniza con Google Drive.
+- **Funciona en la app de Android o abriendo la web desde `http://localhost:5173` en la Mac.** ChatGPT solo acepta ciertos puertos de `localhost` (5173, 8000, 3000, 3002, 5000, 5001); rechaza `127.0.0.1`, otros puertos (como 8080) y GitHub Pages.
+
+## App de Android
+Descarga **[bocado.apk](https://github.com/efloresaraya/bocado/releases/latest/download/bocado.apk)** desde el teléfono e instálala (Android pedirá permitir instalar apps de esa fuente).
+- Es la misma web de Bocado dentro de una app, servida internamente como `http://localhost:5173`, así que el chat con ChatGPT funciona en el teléfono.
+- Se compila sola con GitHub Actions (`.github/workflows/android.yml`) cada vez que cambia la web o `android/`; cada APK nuevo se instala encima sin borrar tus datos si el repo tiene los secretos `ANDROID_KEYSTORE_B64` y `ANDROID_KEYSTORE_PASSWORD` (la llave de firma; nunca se sube al código).
+- Sus datos son aparte de los del navegador: pásalos con *Perfil → Exportar respaldo* en el navegador e *Importar respaldo* en la app.
+- Conectar con Google no funciona dentro de la app (Google no permite iniciar sesión en navegadores integrados), ni las notificaciones de la web; los recordatorios `.ics` sí se pueden guardar.
 - La sesión queda solo en ese navegador (no va al respaldo ni a Drive). Usa un acceso no oficial de Codex: podría dejar de funcionar si OpenAI lo cambia.
 - Archivos: `js/chatgpt.js` (inicio de sesión y conexión), `js/chat.js` (panel y herramientas sobre tus datos).
 

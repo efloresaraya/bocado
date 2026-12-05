@@ -35,6 +35,8 @@ export const num = (v) => {
   return m ? Number(m[0]) : 0;
 };
 export function download(name, text, type = 'application/json') {
+  // En la app de Android el navegador interno no descarga archivos: se guardan con el selector del sistema.
+  if (window.BocadoAndroid?.saveFile) { window.BocadoAndroid.saveFile(name, text, type); return; }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name;
