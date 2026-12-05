@@ -68,4 +68,6 @@ preBuild.dependsOn 'copyWeb'
 dependencies {
     // Inicio de sesión nativo con Google (Drive y Calendar), porque Google no deja hacerlo dentro de un WebView.
     implementation 'com.google.android.gms:play-services-auth:21.3.0'
+    // FileProvider: la cámara guarda la foto de la comida en una carpeta temporal de la app.
+    implementation 'androidx.core:core:1.13.1'
 }

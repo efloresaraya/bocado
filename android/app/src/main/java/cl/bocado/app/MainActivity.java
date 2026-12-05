@@ -7,6 +7,8 @@ import android.content.IntentSender;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Parcelable;
+import android.provider.MediaStore;
 import android.webkit.JavascriptInterface;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
@@ -19,6 +21,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import androidx.core.content.FileProvider;
+
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.Identity;
@@ -28,6 +32,7 @@ import com.google.android.gms.common.api.Scope;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -53,6 +58,8 @@ public class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private String pendingSave;
+    private Uri cameraUri; // dónde la cámara deja la foto
+    private File cameraFile;
     private String pendingGoogle; // "state" del pedido a Google en curso
 
     @Override
@@ -99,14 +106,28 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = cb;
-                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("*/*");
+                boolean image = false;
+                for (String t : params.getAcceptTypes()) if (t != null && t.startsWith("image")) image = true;
+                Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+                pick.addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType(image ? "image/*" : "*/*");
+                Intent camera = image ? cameraIntent() : null;
+                Intent go;
+                if (camera != null && params.isCaptureEnabled()) {
+                    go = camera; // foto de la comida: directo a la cámara
+                } else {
+                    go = Intent.createChooser(pick, image ? "Foto de la comida" : "Elegir archivo");
+                    if (camera != null) go.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Parcelable[]{camera});
+                }
                 try {
-                    startActivityForResult(Intent.createChooser(i, "Elegir archivo"), REQ_FILE);
+                    startActivityForResult(go, REQ_FILE);
                 } catch (ActivityNotFoundException e) {
-                    fileCallback = null;
-                    return false;
+                    try {
+                        startActivityForResult(Intent.createChooser(pick, "Elegir archivo"), REQ_FILE); // sin app de cámara
+                    } catch (ActivityNotFoundException e2) {
+                        fileCallback = null;
+                        return false;
+                    }
                 }
                 return true;
             }
@@ -115,8 +136,32 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "BocadoAndroid");
 
         if (saved != null) pendingGoogle = saved.getString("pendingGoogle");
+        if (saved != null && saved.getString("cameraFile") != null) {
+            cameraFile = new File(saved.getString("cameraFile"));
+            cameraUri = saved.getParcelable("cameraUri");
+        }
         if (saved != null) web.restoreState(saved);
         else web.loadUrl(START);
+    }
+
+    /** Intent para sacar una foto con la app de cámara del teléfono (no pide permiso de cámara a Bocado). */
+    private Intent cameraIntent() {
+        try {
+            File dir = new File(getCacheDir(), "fotos");
+            if (!dir.exists()) dir.mkdirs();
+            File[] old = dir.listFiles();
+            if (old != null) for (File f : old) f.delete(); // borra fotos anteriores
+            cameraFile = new File(dir, "comida-" + System.currentTimeMillis() + ".jpg");
+            cameraUri = FileProvider.getUriForFile(this, "cl.bocado.app.fotos", cameraFile);
+            Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            i.putExtra(MediaStore.EXTRA_OUTPUT, cameraUri);
+            i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            return i;
+        } catch (Exception e) {
+            cameraUri = null;
+            cameraFile = null;
+            return null;
+        }
     }
 
     private static boolean isLocal(Uri u) {
@@ -234,6 +279,8 @@ public class MainActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (req == REQ_FILE && fileCallback != null) {
             Uri u = (res == RESULT_OK && data != null) ? data.getData() : null;
+            // La cámara no devuelve nada en "data": la foto quedó en cameraFile.
+            if (u == null && res == RESULT_OK && cameraFile != null && cameraFile.length() > 0) u = cameraUri;
             fileCallback.onReceiveValue(u == null ? null : new Uri[]{u});
             fileCallback = null;
         } else if (req == REQ_GOOGLE) {
@@ -274,5 +321,6 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(out);
         web.saveState(out);
         if (pendingGoogle != null) out.putString("pendingGoogle", pendingGoogle);
+        if (cameraFile != null) { out.putString("cameraFile", cameraFile.getPath()); out.putParcelable("cameraUri", cameraUri); }
     }
 }

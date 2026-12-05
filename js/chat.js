@@ -11,7 +11,7 @@ import { addWeight } from './weight.js';
 import * as CG from './chatgpt.js';
 
 const HKEY = 'bocado.chat';
-const chat = { open: false, busy: false, login: null, abort: null, proposals: {} };
+const chat = { open: false, busy: false, login: null, abort: null, proposals: {}, photo: null }; // photo: { full, thumb } por enviar
 let history = loadHistory(); // elementos de entrada para el modelo (mensajes y llamadas a funciones)
 let view = loadView(); // lo que se muestra: { role: 'user'|'assistant'|'note'|'proposal', text, pid }
 
@@ -84,6 +84,7 @@ function context() {
   for (let k = 6; k >= 0; k--) days.push(compactDay(p, addDays(today, -k)));
   return `Eres el asistente de nutrición de Bocado, la app de plan de comidas y calorías del usuario. Habla en español, cálido y breve (2-6 frases salvo que pida detalle). Usa SIEMPRE los datos reales de abajo y de las herramientas; no inventes registros. Si te falta un dato, usa las herramientas (leer_dias, leer_plan, buscar_alimento).
 Para registrar, borrar o cambiar algo usa la herramienta proponer_cambios: el usuario verá un botón "Aplicar" y decide. Nunca digas que ya lo cambiaste; di que lo dejaste propuesto. Si te dice que comió algo, propón registrarlo con kcal estimadas (usa buscar_alimento si sirve).
+Si el usuario manda una FOTO de comida: identifica cada alimento, estima la porción (en gramos o unidades caseras) y las kcal y proteína de cada uno; di brevemente qué ves y qué tan seguro estás. Luego propón registrarla con proponer_cambios (hora actual salvo que diga otra), un cambio agregar_comida por alimento. Si la foto no es comida o no se ve bien, dilo y pregunta. La foto no se guarda: después solo queda tu descripción.
 Las calorías son estimaciones; no des diagnósticos médicos.
 
 Ahora: ${fmtDate(today)} ${today}, ${now.toTimeString().slice(0, 5)}.
@@ -233,6 +234,31 @@ function discardProposal(id) {
   draw();
 }
 
+// ---------- foto de la comida ----------
+async function shrink(file, max, quality) {
+  let src;
+  try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch {
+    src = await new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => bad(new Error('No se pudo leer la foto.')); im.src = URL.createObjectURL(file); });
+  }
+  const w = src.width, h = src.height;
+  const k = Math.min(1, max / Math.max(w, h));
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  src.close?.();
+  return c.toDataURL('image/jpeg', quality);
+}
+
+async function pickPhoto(file) {
+  if (!file) return;
+  if (!/^image\//.test(file.type || 'image/')) { view.push({ role: 'note', text: '⚠️ Eso no es una imagen.' }); draw(); return; }
+  try {
+    chat.photo = { full: await shrink(file, 1280, 0.82), thumb: await shrink(file, 240, 0.7) };
+  } catch (e) { chat.photo = null; view.push({ role: 'note', text: '⚠️ ' + (e.message || 'No se pudo leer la foto.') }); }
+  draw();
+}
+
 // ---------- conversación ----------
 const clean = (it) => {
   if (it.type === 'function_call') return { type: 'function_call', call_id: it.call_id, name: it.name, arguments: it.arguments };
@@ -241,11 +267,16 @@ const clean = (it) => {
 };
 
 async function send(text) {
-  if (chat.busy || !text.trim()) return;
+  const photo = chat.photo;
+  if (chat.busy || (!text.trim() && !photo)) return;
   chat.busy = true;
   chat.error = null;
-  history.push({ role: 'user', content: [{ type: 'input_text', text }] });
-  view.push({ role: 'user', text });
+  chat.photo = null;
+  const ask = text.trim() || 'Esta es una foto de lo que comí.';
+  const msg = { role: 'user', content: [{ type: 'input_text', text: ask }] };
+  if (photo) msg.content.push({ type: 'input_image', image_url: photo.full });
+  history.push(msg);
+  view.push(photo ? { role: 'user', text: text.trim(), img: photo.thumb } : { role: 'user', text });
   let live = { role: 'assistant', text: '' };
   view.push(live);
   draw();
@@ -276,6 +307,8 @@ async function send(text) {
     if (!live.text) view.splice(view.indexOf(live), 1);
     if (e.name !== 'AbortError') view.push({ role: 'note', text: '⚠️ ' + (e.message || e) });
   } finally {
+    // La foto completa solo se manda en este mensaje; no se guarda en el historial.
+    if (photo) msg.content = msg.content.map((c) => (c.type === 'input_image' ? { type: 'input_text', text: '[Aquí iba una foto de comida; ya no está disponible. Usa tu descripción anterior.]' } : c));
     chat.busy = false;
     chat.abort = null;
     persist();
@@ -294,6 +327,7 @@ function md(s) {
 function messagesHtml() {
   if (!view.length) {
     return `<div class="chat-empty"><p><b>Pregúntame sobre lo que vas comiendo.</b></p>
+      <p class="muted small">También puedes mandar una 📷 foto de tu plato.</p>
       ${['¿Cómo voy hoy?', '¿Qué me conviene cenar con lo que me queda?', 'Resume mi semana', 'Comí una empanada de pino a las 13:00'].map((q) => `<button class="chip" data-chat="ask" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`;
   }
   return view.map((m) => {
@@ -306,7 +340,8 @@ function messagesHtml() {
       </div>`;
     }
     if (m.role === 'note') return `<p class="note">${esc(m.text)}</p>`;
-    return `<div class="msg ${m.role}">${m.text ? md(m.text) : '<span class="dots">…</span>'}</div>`;
+    const img = m.img && /^data:image\/jpeg;base64,/.test(m.img) ? `<img class="chat-img" src="${m.img}" alt="Foto de comida">` : '';
+    return `<div class="msg ${m.role}">${img}${m.text ? md(m.text) : img ? '' : '<span class="dots">…</span>'}</div>`;
   }).join('');
 }
 
@@ -348,12 +383,17 @@ function draw() {
   $('#chat-btn')?.classList.toggle('on', CG.isConnected());
   if (!chat.open) return;
   const connected = CG.isConnected();
+  const typed = $('#chat-form textarea')?.value || ''; // no perder lo escrito al redibujar
   root.innerHTML = `<div class="chat-panel" role="dialog" aria-modal="true" aria-label="Chat con ChatGPT">
     <header><button class="icon" data-chat="close" aria-label="Cerrar">‹</button>
       <div class="grow"><b>ChatGPT</b><small>${connected ? esc([CG.cg.email, CG.cg.modelName].filter(Boolean).join(' · ') || 'Conectado') : 'Sin conectar'} · ${esc(P().name)}</small></div>
       ${connected ? `<button class="btn ghost sm" data-chat="new">Nueva</button><button class="btn ghost sm" data-chat="logout">Salir</button>` : ''}</header>
     ${connected ? `<div id="chat-msgs" class="chat-msgs"></div>
-      <form id="chat-form" class="chat-form"><textarea name="q" rows="1" placeholder="Escribe sobre lo que comiste…" ${chat.busy ? 'disabled' : ''}></textarea>
+      ${chat.photo ? `<div class="chat-attach"><img src="${chat.photo.thumb}" alt="Foto por enviar"><span class="small">Foto lista. Agrega un comentario si quieres (ej. “la mitad”) y envía.</span><button type="button" class="icon" data-chat="unphoto" aria-label="Quitar foto">✕</button></div>` : ''}
+      <form id="chat-form" class="chat-form">
+      <input type="file" id="chat-file" accept="image/*" hidden>
+      <button type="button" class="btn ghost sm chat-cam" data-chat="photo" aria-label="Foto de la comida" title="Foto de la comida" ${chat.busy ? 'disabled' : ''}>📷</button>
+      <textarea name="q" rows="1" placeholder="${chat.photo ? 'Comentario (opcional)…' : 'Escribe sobre lo que comiste…'}" ${chat.busy ? 'disabled' : ''}></textarea>
       ${chat.busy ? '<button type="button" class="btn sm" data-chat="stop">Detener</button>' : '<button class="btn primary sm" aria-label="Enviar">Enviar</button>'}</form>`
     : `<div class="chat-msgs">${connectHtml()}</div>`}
   </div>`;
@@ -361,7 +401,7 @@ function draw() {
     const box = $('#chat-msgs');
     box.innerHTML = messagesHtml();
     box.scrollTop = box.scrollHeight;
-    if (!chat.busy) $('#chat-form textarea').focus({ preventScroll: true });
+    if (!chat.busy) { const ta = $('#chat-form textarea'); ta.value = typed; ta.focus({ preventScroll: true }); }
   }
 }
 
@@ -409,6 +449,8 @@ function mount() {
     if (a === 'apply') applyProposal(el.dataset.id);
     if (a === 'discard') discardProposal(el.dataset.id);
     if (a === 'stop') chat.abort?.abort();
+    if (a === 'photo') $('#chat-file')?.click();
+    if (a === 'unphoto') { chat.photo = null; draw(); }
     if (a === 'new' && !chat.busy && (!view.length || confirm('¿Empezar una conversación nueva? Se borra esta conversación (tus datos de Bocado no).'))) { history = []; view = []; chat.proposals = {}; persist(); draw(); }
     if (a === 'logout' && confirm('¿Desconectar tu cuenta de ChatGPT de este dispositivo?')) { chat.abort?.abort(); CG.disconnect(); draw(); }
   });
@@ -422,6 +464,9 @@ function mount() {
   root.addEventListener('keydown', (ev) => {
     if (ev.target.name === 'q' && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); ev.target.form.requestSubmit(); }
     if (ev.key === 'Escape') { chat.open = false; draw(); }
+  });
+  root.addEventListener('change', (ev) => {
+    if (ev.target.id === 'chat-file') { const f = ev.target.files?.[0]; ev.target.value = ''; pickPhoto(f); }
   });
   root.addEventListener('input', (ev) => {
     if (ev.target.name === 'q') { ev.target.style.height = 'auto'; ev.target.style.height = Math.min(140, ev.target.scrollHeight) + 'px'; }
