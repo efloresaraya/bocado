@@ -44,7 +44,9 @@ jobs:
             echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/bocado.keystore"
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/bocado.keystore" >> "$GITHUB_ENV"
             echo "ANDROID_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "FIRMA=Firmada con la llave fija de Bocado: las próximas versiones se instalan encima sin perder datos." >> "$GITHUB_ENV"
           else
+            echo "FIRMA=Firmada con una llave TEMPORAL: la próxima versión obligará a desinstalar esta (se borran los datos de la app)." >> "$GITHUB_ENV"
             echo "::warning::Faltan los secretos ANDROID_KEYSTORE_B64 y ANDROID_KEYSTORE_PASSWORD: el APK se firma con una llave temporal y cada versión nueva obligará a desinstalar la anterior (se borran los datos de la app)."
           fi
       - name: Compilar APK
@@ -70,4 +72,4 @@ jobs:
           gh release create android-latest bocado.apk \
             --target "$GITHUB_SHA" --latest \
             --title "Bocado para Android (compilación ${GITHUB_RUN_NUMBER})" \
-            --notes "Descarga bocado.apk desde el teléfono e instálalo. Rama: ${GITHUB_REF_NAME}, commit ${GITHUB_SHA::7}."
+            --notes "Descarga bocado.apk desde el teléfono e instálalo. Rama: ${GITHUB_REF_NAME}, commit ${GITHUB_SHA::7}. ${FIRMA}"
