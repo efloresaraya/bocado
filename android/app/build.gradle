@@ -70,4 +70,6 @@ dependencies {
     implementation 'com.google.android.gms:play-services-auth:21.3.0'
     // FileProvider: la cámara guarda la foto de la comida en una carpeta temporal de la app.
     implementation 'androidx.core:core:1.13.1'
+    // Alinea las versiones de Kotlin que traen las librerías (evita clases duplicadas).
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
 }
