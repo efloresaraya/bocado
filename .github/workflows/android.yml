@@ -27,8 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -48,7 +48,14 @@ jobs:
             echo "::warning::Faltan los secretos ANDROID_KEYSTORE_B64 y ANDROID_KEYSTORE_PASSWORD: el APK se firma con una llave temporal y cada versión nueva obligará a desinstalar la anterior (se borran los datos de la app)."
           fi
       - name: Compilar APK
-        run: gradle -p android assembleRelease --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          if ! gradle -p android assembleRelease --no-daemon 2>&1 | tee build.log; then
+            # Muestra el error como aviso visible en la página del run.
+            msg=$(grep -A25 -E "What went wrong|error:|FAILURE" build.log | head -60 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error title=Compilación fallida::$msg"
+            exit 1
+          fi
       - name: Preparar archivo
         run: cp android/app/build/outputs/apk/release/app-release.apk bocado.apk
       - uses: actions/upload-artifact@v4

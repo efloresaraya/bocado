@@ -35,7 +35,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig (ksPath && ksPass) ? signingConfigs.fixed : signingConfigs.debug
+            signingConfig = (ksPath && ksPass) ? signingConfigs.fixed : signingConfigs.debug
         }
     }
 
