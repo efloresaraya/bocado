@@ -15,6 +15,14 @@ App web instalable (PWA) para Android e iPhone. Pesa ~130 KB, funciona sin inter
 - **Peso**: registro, promedio de 7 días, meta, IMC y gráfico (pestaña *Diario*).
 - **Productos chilenos**: el buscador incluye ~5.000 productos vendidos en Chile, con marca, porción, tiendas (Jumbo, Santa Isabel, Líder, Unimarc cuando se conoce) y sellos "ALTO EN" calculados.
 
+## Chat con ChatGPT (botón 💬 arriba)
+Conversa sobre lo que comes con tu cuenta de ChatGPT (la misma de Codex; **sin API key**).
+- **Conectar con ChatGPT** pide un código: ábrelo en `auth.openai.com/codex/device` y apruébalo. Antes, activa en ChatGPT → Configuración → Seguridad el *inicio de sesión con código de dispositivo*.
+- El chat lee tu registro, plan, metas y peso; si propone registrar o cambiar algo, aparece una tarjeta con **Aplicar / Descartar**.
+- **Solo funciona abriendo la app desde `http://localhost:5173`** (ChatGPT no acepta otras páginas, ni siquiera `127.0.0.1` o GitHub Pages). Para ver lo registrado en el teléfono, sincroniza con Google Drive.
+- La sesión queda solo en ese navegador (no va al respaldo ni a Drive). Usa un acceso no oficial de Codex: podría dejar de funcionar si OpenAI lo cambia.
+- Archivos: `js/chatgpt.js` (inicio de sesión y conexión), `js/chat.js` (panel y herramientas sobre tus datos).
+
 ## Base de alimentos de Chile (`data/alimentos-cl.json`)
 Generada con `scripts/actualizar_alimentos.py` a partir de **Open Food Facts**, la base colaborativa y abierta de productos envasados. Se actualiza sola el día 1 de cada mes con GitHub Actions (`.github/workflows/alimentos.yml`) o manualmente desde la pestaña *Actions*.
 

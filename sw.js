@@ -1,7 +1,7 @@
 // Service worker: funciona sin internet y abre la app al tocar una notificación.
-const CACHE = 'bocado-v6';
+const CACHE = 'bocado-v7';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
-  'js/app.js', 'js/util.js', 'js/store.js', 'js/foods.js', 'js/plan.js', 'js/optimizer.js', 'js/engine.js', 'js/notify.js', 'js/google.js', 'js/weight.js'];
+  'js/app.js', 'js/util.js', 'js/store.js', 'js/foods.js', 'js/plan.js', 'js/optimizer.js', 'js/engine.js', 'js/notify.js', 'js/google.js', 'js/weight.js', 'js/chat.js', 'js/chatgpt.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

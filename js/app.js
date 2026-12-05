@@ -883,3 +883,4 @@ else if (auth) {
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 navigator.storage?.persist?.().catch(() => {});
 window.__bocado = { state, ui, render, G };
+import('./chat.js').catch((e) => console.warn('Chat no disponible', e));
