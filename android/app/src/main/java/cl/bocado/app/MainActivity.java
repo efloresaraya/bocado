@@ -3,6 +3,7 @@ package cl.bocado.app;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.IntentSender;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -18,10 +19,21 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.common.api.Scope;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -36,10 +48,12 @@ public class MainActivity extends Activity {
     private static final String START = "http://localhost:5173/";
     private static final int REQ_FILE = 1;
     private static final int REQ_SAVE = 2;
+    private static final int REQ_GOOGLE = 3;
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private String pendingSave;
+    private String pendingGoogle; // "state" del pedido a Google en curso
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -100,6 +114,7 @@ public class MainActivity extends Activity {
 
         web.addJavascriptInterface(new Bridge(), "BocadoAndroid");
 
+        if (saved != null) pendingGoogle = saved.getString("pendingGoogle");
         if (saved != null) web.restoreState(saved);
         else web.loadUrl(START);
     }
@@ -147,8 +162,55 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Pide a Google un token para Drive/Calendar con el inicio de sesión de Android (mismo proyecto
+     * de Google que la web, así se usa el mismo respaldo en Drive). interactive=false: solo renueva
+     * el token si ya se había dado permiso, sin mostrar nada.
+     */
+    private void googleAuth(String scopes, String state, boolean interactive) {
+        List<Scope> list = new ArrayList<>();
+        for (String sc : scopes.split(" ")) if (!sc.isEmpty()) list.add(new Scope(sc));
+        AuthorizationRequest req = AuthorizationRequest.builder().setRequestedScopes(list).build();
+        Identity.getAuthorizationClient(this).authorize(req)
+                .addOnSuccessListener(res -> {
+                    if (!res.hasResolution()) { googleDone(state, res, null, 0); return; }
+                    if (!interactive || res.getPendingIntent() == null) { googleDone(state, null, "need_consent", 0); return; }
+                    pendingGoogle = state;
+                    try {
+                        startIntentSenderForResult(res.getPendingIntent().getIntentSender(), REQ_GOOGLE, null, 0, 0, 0);
+                    } catch (IntentSender.SendIntentException e) {
+                        pendingGoogle = null;
+                        googleDone(state, null, String.valueOf(e.getMessage()), 0);
+                    }
+                })
+                .addOnFailureListener(e -> googleDone(state, null, String.valueOf(e.getMessage()),
+                        e instanceof ApiException ? ((ApiException) e).getStatusCode() : 0));
+    }
+
+    /** Entrega la respuesta a la web: window.__bocadoGoogle({state, token, scopes, error, code}). */
+    private void googleDone(String state, AuthorizationResult res, String error, int code) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("state", state);
+            if (res != null && res.getAccessToken() != null) {
+                o.put("token", res.getAccessToken());
+                o.put("scopes", new JSONArray(res.getGrantedScopes()));
+            } else {
+                o.put("error", error == null ? "sin_token" : error);
+                o.put("code", code);
+            }
+            web.evaluateJavascript("window.__bocadoGoogle&&window.__bocadoGoogle(" + o + ")", null);
+        } catch (Exception ignored) {
+        }
+    }
+
     /** Puente para guardar archivos (respaldo, plan, recordatorios .ics) desde la web. */
     private class Bridge {
+        @JavascriptInterface
+        public void googleAuth(String scopes, String state, boolean interactive) {
+            runOnUiThread(() -> MainActivity.this.googleAuth(scopes, state, interactive));
+        }
+
         @JavascriptInterface
         public void saveFile(String name, String text, String type) {
             runOnUiThread(() -> {
@@ -174,6 +236,16 @@ public class MainActivity extends Activity {
             Uri u = (res == RESULT_OK && data != null) ? data.getData() : null;
             fileCallback.onReceiveValue(u == null ? null : new Uri[]{u});
             fileCallback = null;
+        } else if (req == REQ_GOOGLE) {
+            String state = pendingGoogle;
+            pendingGoogle = null;
+            if (state == null) return;
+            if (res != RESULT_OK) { googleDone(state, null, "access_denied", 16); return; }
+            try {
+                googleDone(state, Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data), null, 0);
+            } catch (ApiException e) {
+                googleDone(state, null, String.valueOf(e.getMessage()), e.getStatusCode());
+            }
         } else if (req == REQ_SAVE) {
             String text = pendingSave;
             pendingSave = null;
@@ -201,5 +273,6 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         web.saveState(out);
+        if (pendingGoogle != null) out.putString("pendingGoogle", pendingGoogle);
     }
 }

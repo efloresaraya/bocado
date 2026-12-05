@@ -64,3 +64,8 @@ tasks.register('copyWeb', Copy) {
     into layout.buildDirectory.dir('webassets/web')
 }
 preBuild.dependsOn 'copyWeb'
+
+dependencies {
+    // Inicio de sesión nativo con Google (Drive y Calendar), porque Google no deja hacerlo dentro de un WebView.
+    implementation 'com.google.android.gms:play-services-auth:21.3.0'
+}

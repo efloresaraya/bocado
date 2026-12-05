@@ -26,7 +26,8 @@ Descarga **[bocado.apk](https://github.com/efloresaraya/bocado/releases/latest/d
 - Es la misma web de Bocado dentro de una app, servida internamente como `http://localhost:5173`, así que el chat con ChatGPT funciona en el teléfono.
 - Se compila sola con GitHub Actions (`.github/workflows/android.yml`) cada vez que cambia la web o `android/`; cada APK nuevo se instala encima sin borrar tus datos si el repo tiene los secretos `ANDROID_KEYSTORE_B64` y `ANDROID_KEYSTORE_PASSWORD` (la llave de firma; nunca se sube al código).
 - Sus datos son aparte de los del navegador: pásalos con *Perfil → Exportar respaldo* en el navegador e *Importar respaldo* en la app.
-- Conectar con Google no funciona dentro de la app (Google no permite iniciar sesión en navegadores integrados), ni las notificaciones de la web; los recordatorios `.ics` sí se pueden guardar.
+- Conectar con Google usa el inicio de sesión de Android (Google no permite iniciar sesión dentro de la vista web) y el mismo respaldo de Drive que la web. Requiere, una sola vez, un ID de cliente **Android** en el mismo proyecto de Google Cloud que el de la web: paquete `cl.bocado.app` y la huella SHA-1 de la llave de firma (`keytool -list -v -keystore android/llave-local/bocado.keystore`).
+- Las notificaciones de la web no funcionan dentro de la app; los recordatorios `.ics` sí se pueden guardar.
 - La sesión queda solo en ese navegador (no va al respaldo ni a Drive). Usa un acceso no oficial de Codex: podría dejar de funcionar si OpenAI lo cambia.
 - Archivos: `js/chatgpt.js` (inicio de sesión y conexión), `js/chat.js` (panel y herramientas sobre tus datos).
 

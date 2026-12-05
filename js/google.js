@@ -24,10 +24,16 @@ export const needsSync = () => g.connected && (!g.lastSyncAt || Date.now() - g.l
 
 const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
 
-/** Va a Google para pedir permiso; regresa a la app con el token. */
+// En la app de Android, Google no deja iniciar sesión dentro de la app: se pide el permiso
+// con el inicio de sesión nativo de Android (mismo proyecto de Google, mismo archivo en Drive).
+export const isNative = () => !!window.BocadoAndroid?.googleAuth;
+
+/** Va a Google para pedir permiso; regresa a la app con el token. after = 'silent': sin mostrar nada. */
 export function startAuth(after = 'sync') {
+  if (after === 'silent' && !isNative()) return; // en la web no se puede renovar sin salir de la página
   g.nonce = uid();
   saveG();
+  if (isNative()) { window.BocadoAndroid.googleAuth(SCOPES, `${g.nonce}.${after}`, after !== 'silent'); return; }
   const p = new URLSearchParams({
     client_id: CLIENT_ID, redirect_uri: redirectUri(), response_type: 'token', scope: SCOPES,
     include_granted_scopes: 'true', state: `${g.nonce}.${after}`,
@@ -47,9 +53,28 @@ export function handleAuthRedirect() {
   if (!g.nonce || nonce !== g.nonce) return { error: 'La respuesta de Google no coincide con esta sesión. Intenta de nuevo.' };
   g.nonce = null;
   if (p.get('error')) { saveG(); return { error: p.get('error') === 'access_denied' ? 'No se dio permiso.' : p.get('error') }; }
-  const granted = String(p.get('scope') || '');
-  g.token = p.get('access_token');
-  g.exp = Date.now() + Number(p.get('expires_in') || 3600) * 1000;
+  return applyToken(p.get('access_token'), Number(p.get('expires_in') || 3600), String(p.get('scope') || ''), after);
+}
+
+/** Respuesta del inicio de sesión nativo de Android: { state, token, scopes[], error, code }. */
+export function handleNativeAuth(r) {
+  const [nonce, after] = String(r?.state || '').split('.');
+  if (!g.nonce || nonce !== g.nonce) return { error: 'La respuesta de Google no coincide con esta sesión. Intenta de nuevo.', after };
+  g.nonce = null;
+  saveG();
+  if (r.error || !r.token) {
+    let msg = r.error || 'Google no entregó el permiso.';
+    if (r.code === 10) msg = 'Falta registrar la app de Android en Google Cloud (ID de cliente Android con el paquete cl.bocado.app).';
+    else if (r.code === 16 || r.error === 'access_denied') msg = 'No se dio permiso.';
+    else if (r.code === 7) msg = 'Sin conexión a internet.';
+    return { error: msg, after };
+  }
+  return applyToken(r.token, 3300, (r.scopes || []).join(' '), after);
+}
+
+function applyToken(token, expiresIn, granted, after) {
+  g.token = token;
+  g.exp = Date.now() + expiresIn * 1000;
   g.connected = true;
   g.canDrive = granted.includes(SCOPE_DRIVE);
   g.canCal = granted.includes(SCOPE_CAL);

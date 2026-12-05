@@ -372,7 +372,7 @@ function sheetGoal() {
 let syncTimer = null;
 async function doSync(interactive) {
   if (!G.g.connected) return;
-  if (!G.hasToken()) { if (interactive) G.startAuth('sync'); return; }
+  if (!G.hasToken()) { G.startAuth(interactive ? 'sync' : 'silent'); return; } // en la web, 'silent' no hace nada
   if (interactive) toast('Sincronizando con Google…');
   try {
     if (!G.g.name && await G.fetchProfile()) save();
@@ -394,7 +394,7 @@ async function doSync(interactive) {
   }
 }
 onSave(() => {
-  if (!G.g.connected || !G.hasToken()) return;
+  if (!G.g.connected || (!G.hasToken() && !G.isNative())) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => doSync(false), 6000);
 });
@@ -871,15 +871,20 @@ const initialTab = location.hash.slice(1);
 if (['hoy', 'calendario', 'diario', 'plan', 'perfil'].includes(initialTab)) ui.tab = initialTab;
 render();
 scheduleToday();
-if (auth?.error) toast(auth.error);
-else if (auth) {
+function afterAuth(auth) {
+  if (!auth) return;
+  if (auth.error) { if (auth.after !== 'silent') toast(auth.error); return; }
   (async () => {
+    if (auth.after === 'silent') { await doSync(false); return; } // token renovado sin mostrar nada (app de Android)
     if (await G.fetchProfile()) { save(); render(); }
     if (auth.after === 'clear') { await actions['g-clear'](); return; }
     toast('Google conectado ✓ Sincronizando…');
     await doSync(true);
   })();
-} else if (G.g.connected && G.hasToken()) doSync(false);
+}
+window.__bocadoGoogle = (r) => afterAuth(G.handleNativeAuth(r)); // respuesta del inicio de sesión de Android
+if (auth) afterAuth(auth);
+else if (G.g.connected) doSync(false);
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 navigator.storage?.persist?.().catch(() => {});
 window.__bocado = { state, ui, render, G };
